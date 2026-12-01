@@ -213,7 +213,10 @@ def create_app(retriever=None, generator=None, resolver=None, provider=None):
                 elif context['exchanges'] and runtime.get('resolver'):
                     if stopped(): return
                     emit('stage', {'stage': 'understanding_followup'})
-                    resolved = runtime['resolver'].resolve(question, context)
+                    with trace_span('Pipeline / Resolve follow-up', inputs={'question': question}) as span:
+                        resolved = runtime['resolver'].resolve(question, context)
+                        if span:
+                            span.end(outputs=resolved)
                     if stopped(): return
                     if resolved.get('needs_clarification'):
                         result = {'status': 'needs_clarification', 'answer': 'Please clarify the product, version, or issue you mean.', 'sources': []}
@@ -229,14 +232,18 @@ def create_app(retriever=None, generator=None, resolver=None, provider=None):
                             'prompt': PROMPT_VERSION, 'generation': {'provider': provider.provider if provider else 'injected',
                             'max_output_tokens': provider.max_tokens if provider else 1500,
                             'thinking': getattr(provider, 'thinking', None)}}
-                cached = None if regen or result else answers.get(session.id, identity, session_expires_at=session.expires_at)
+                cache_bypass = regen or result is not None
+                with trace_span('Pipeline / Exact answer cache', inputs={'question': question, 'bypass': cache_bypass}) as span:
+                    cached = None if cache_bypass else answers.get(session.id, identity, session_expires_at=session.expires_at)
+                    if span:
+                        span.end(outputs={'state': 'bypassed' if cache_bypass else 'hit' if cached else 'miss'})
                 if cached:
                     result = dict(cached)
                     result['metrics'] = {'answer_cache_hit': True, 'regenerated': False}
                 elif result is None:
                     emit('stage', {'stage': 'searching_and_selecting_evidence'})
                     if stopped(): return
-                    with trace_span('Retrieve and select evidence', inputs={'question': question}) as span:
+                    with trace_span('Pipeline / Retrieval', inputs={'question': question}) as span:
                         retrieved = retrieve.retrieve(question)
                         if span:
                             span.end(outputs=retrieved)
@@ -274,7 +281,12 @@ def create_app(retriever=None, generator=None, resolver=None, provider=None):
                         if stopped(): return
                         emit('stage', {'stage': 'validating_presentation'})
                         from rag_app.presentation import generate_presentation
-                        result['openui'] = generate_presentation(result, question, generate)
+                        with trace_span('Pipeline / OpenUI presentation', inputs={'answer': result['answer'],
+                                    'citations': result['citations']}) as span:
+                            result['openui'] = generate_presentation(result, question, generate)
+                            if span:
+                                span.end(outputs={'openui': result['openui'],
+                                                  'error': result['metrics'].get('presentation_error')})
                 if stopped() or sessions.get(session.id) is None: return
                 sessions.add_exchange(session.id, question, result['answer'], commit_if=lambda: not stopped())
                 if stopped() or sessions.get(session.id) is None: return

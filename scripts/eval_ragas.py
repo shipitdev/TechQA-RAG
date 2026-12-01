@@ -266,7 +266,7 @@ def collect(args):
                 if run:
                     run.add_metadata({'thread_id': f"TechQA / pipeline / {q['QUESTION_ID']} / {run.id}"})
                 started = time.perf_counter()
-                with trace_span('Retrieve and select evidence', inputs={'question': question}) as retrieval_run:
+                with trace_span('Pipeline / Retrieval', inputs={'question': question}) as retrieval_run:
                     retrieved = retriever.retrieve(question)
                     if retrieval_run:
                         retrieval_run.end(outputs=retrieved)
