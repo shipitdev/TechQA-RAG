@@ -1,8 +1,11 @@
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from langsmith import Client
 
 import rag_app.retriever as retriever_module
+import rag_app.tracing as tracing
 from rag_app.retriever import Retriever
 
 
@@ -96,6 +99,35 @@ def test_retrieve_uses_exact_search_audited_packing_and_cache(tmp_path, monkeypa
     assert first["metrics"]["query_cache_misses"] == 1
     assert second["metrics"]["query_cache_hits"] == 1
     assert second["metrics"]["pair_cache_hits"] == 2
+
+
+def test_retrieval_trace_exposes_component_handoffs(tmp_path, monkeypatch):
+    client = Client(api_key="test", api_url="http://localhost:1", auto_batch_tracing=False)
+    create, update = Mock(), Mock()
+    monkeypatch.setattr(Client, "create_run", create)
+    monkeypatch.setattr(Client, "update_run", update)
+    monkeypatch.setattr(tracing, "get_client", lambda: client)
+    monkeypatch.setenv("LANGSMITH_API_KEY", "test")
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    retriever = Retriever(source_store=Source(), qdrant_client=FakeQdrant(),
+                          embed_query=lambda _: [1.] + [0.] * 767,
+                          score_pairs=lambda _: [1., 2.], tokenizer=FakeTokenizer(),
+                          cache_path=tmp_path / "cache.sqlite")
+    try:
+        with tracing.trace_span("Pipeline / Retrieval") as root:
+            result = retriever.retrieve("Which product?")
+            root.end(outputs=result)
+    finally:
+        retriever.close()
+    runs = {call.kwargs["name"]: call.kwargs for call in create.call_args_list}
+    outputs = {call.kwargs["run_id"]: call.kwargs["outputs"] for call in update.call_args_list}
+    search, fusion, pack = (runs[name] for name in ("Qdrant exact search", "Reciprocal rank fusion", "Pack context"))
+    assert search["parent_run_id"] == pack["parent_run_id"] == root.id
+    assert fusion["parent_run_id"] == runs["Rerank and fuse"]["id"]
+    assert outputs[search["id"]]["candidates"][0]["score"] == 0.9
+    assert fusion["inputs"]["cross_encoder_scores"] == outputs[runs["Cross-encoder scores"]["id"]]["scores"]
+    assert pack["inputs"]["ranked_chunk_ids"] == outputs[fusion["id"]]["ranked_chunk_ids"]
+    assert outputs[pack["id"]]["sources"] == result["sources"]
 
 
 def test_retrieve_rejects_empty_questions(tmp_path):

@@ -278,7 +278,8 @@ class Retriever:
                    "encoder_revision": self.spec["revision"], "reranker_revision": RERANKER_REVISION,
                    "selector_sha256": _sha256(ROOT / "scripts/context_selection.py")}
         started = time.perf_counter()
-        with trace_span("Embed query", inputs={"question": question}, metadata={"model": self.spec["revision"]}) as span:
+        with trace_span("Embed query", inputs={"question": question, "model": self.spec["model_id"],
+                                              "model_revision": self.spec["revision"]}) as span:
             vector = self._query_vector(question, metrics)
             if span:
                 span.end(outputs={"dimension": len(vector), "cache_hit": bool(metrics["query_cache_hits"])})
@@ -292,11 +293,17 @@ class Retriever:
                 raise
             exact_search = {"exact": True}
         started = time.perf_counter()
-        with trace_span("Qdrant exact search", inputs={"collection": self.collection, "limit": 100}) as span:
+        with trace_span("Qdrant exact search", run_type="retriever",
+                        inputs={"collection": self.collection, "limit": 100, "exact": True,
+                                "query_dimensions": len(vector)}) as span:
             response = self._client().query_points(collection_name=self.collection, query=vector,
                 limit=100, search_params=exact_search, with_payload=True)
             if span:
-                span.end(outputs={"candidate_count": len(response.points)})
+                span.end(outputs={"candidate_count": len(response.points), "candidates": [
+                    {"rank": rank, "chunk_id": (point.payload or {}).get("chunk_id"),
+                     "document_id": (point.payload or {}).get("doc_id"), "score": point.score}
+                    for rank, point in enumerate(response.points, 1)
+                ]})
         metrics["search_ms"] = (time.perf_counter() - started) * 1000
         points = response.points
         candidate_ids = []
@@ -320,40 +327,50 @@ class Retriever:
             raise ValueError("Qdrant returned no compatible TechQA candidates")
 
         started = time.perf_counter()
-        with trace_span("Rerank evidence", inputs={"question": question, "candidate_count": len(candidate_ids)}) as span:
-            scores = self._rerank_scores(question, chunks, docs, candidate_ids, metrics)
-            ranked, rank_metrics = rerank_candidates(candidate_ids, chunks, docs, scores, depth=20)
-            if span:
-                span.end(outputs={"ranked_chunk_ids": ranked, "cache_hits": metrics["pair_cache_hits"], "cache_misses": metrics["pair_cache_misses"]})
+        with trace_span("Rerank and fuse", inputs={"question": question, "candidate_chunk_ids": candidate_ids,
+                                                  "rerank_depth": 20, "reranker_revision": RERANKER_REVISION}) as rerank:
+            with trace_span("Cross-encoder scores", inputs={"question": question, "depth": 20}) as span:
+                scores = self._rerank_scores(question, chunks, docs, candidate_ids, metrics)
+                if span:
+                    span.end(outputs={"scores": scores, "cache_hits": metrics["pair_cache_hits"],
+                                      "cache_misses": metrics["pair_cache_misses"]})
+            with trace_span("Reciprocal rank fusion", inputs={"dense_chunk_ids": candidate_ids,
+                                                             "cross_encoder_scores": scores}) as span:
+                ranked, rank_metrics = rerank_candidates(candidate_ids, chunks, docs, scores, depth=20)
+                if span:
+                    span.end(outputs={"ranked_chunk_ids": ranked, **rank_metrics})
+            if rerank:
+                rerank.end(outputs={"ranked_chunk_ids": ranked, **rank_metrics})
         metrics["rerank_ms"] = (time.perf_counter() - started) * 1000
         metrics.update(rank_metrics)
 
         started = time.perf_counter()
-        with trace_span("Pack context", inputs={"budget": 4096, "per_document": 5, "max_documents": 8}) as span:
+        with trace_span("Pack context", inputs={"budget": 4096, "per_document": 5, "max_documents": 8,
+                                                 "ranked_chunk_ids": ranked}) as span:
             packed = pack_evidence(ranked, chunks, docs, self._tokenizer(), budget=4096,
                                    per_doc=5, max_docs=8, skip_metadata=True, include_notes=True)
+            metrics["pack_ms"] = (time.perf_counter() - started) * 1000
+            selected = []
+            sources = []
+            for passage in packed["passages"]:
+                docid = passage["document_id"]
+                overlaps = [cid for cid in ranked if chunks[cid]["document_id"] == docid and
+                            chunks[cid]["start"] <= passage["end"] and passage["start"] <= chunks[cid]["end"]]
+                cid = overlaps[0] if overlaps else next(cid for cid in ranked if chunks[cid]["document_id"] == docid)
+                doc = docs[docid]
+                sid = f"S{len(sources) + 1}"
+                source = {"id": sid, "document_id": docid, "chunk_id": cid,
+                          "title": doc.get("title") or doc.get("metadata", {}).get("title", ""),
+                          "url": doc.get("metadata", {}).get("canonicalUrl", ""),
+                          "text": doc["text"][passage["start"]:passage["end"]]}
+                sources.append(source)
+                selected.append({**passage, "source_id": sid, "chunk_ids": overlaps})
             if span:
-                span.end(outputs={"tokens": packed["tokens"], "diagnostics": packed["diagnostics"]})
-        metrics["pack_ms"] = (time.perf_counter() - started) * 1000
+                span.end(outputs={"tokens": packed["tokens"], "diagnostics": packed["diagnostics"],
+                                  "sources": sources, "selected_passages": selected})
         metrics["dense_candidates"] = len(candidate_ids)
         metrics["context_tokens"] = packed["tokens"]
         metrics["pack_diagnostics"] = packed["diagnostics"]
-
-        selected = []
-        sources = []
-        for passage in packed["passages"]:
-            docid = passage["document_id"]
-            overlaps = [cid for cid in ranked if chunks[cid]["document_id"] == docid and
-                        chunks[cid]["start"] <= passage["end"] and passage["start"] <= chunks[cid]["end"]]
-            cid = overlaps[0] if overlaps else next(cid for cid in ranked if chunks[cid]["document_id"] == docid)
-            doc = docs[docid]
-            sid = f"S{len(sources) + 1}"
-            source = {"id": sid, "document_id": docid, "chunk_id": cid,
-                      "title": doc.get("title") or doc.get("metadata", {}).get("title", ""),
-                      "url": doc.get("metadata", {}).get("canonicalUrl", ""),
-                      "text": doc["text"][passage["start"]:passage["end"]]}
-            sources.append(source)
-            selected.append({**passage, "source_id": sid, "chunk_ids": overlaps})
         metrics["total_ms"] = (time.perf_counter() - total_started) * 1000
         return {"sources": sources, "context_tokens": packed["tokens"], "context": packed["text"],
                 "candidate_chunk_ids": candidate_ids, "ranked_chunk_ids": ranked,

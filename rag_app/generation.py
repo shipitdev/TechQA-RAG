@@ -372,6 +372,14 @@ class AnswerGenerator:
             result.update(verdict="evidence_gap", supported=False, complete=False)
         return result
     def generate(self, question: str, evidence: list[dict[str, Any]]) -> dict[str, Any]:
+        with trace_span("Pipeline / Generation", inputs={"question": question,
+                                                          "source_ids": [item.get("id") for item in evidence]}) as span:
+            answer = self._generate(question, evidence)
+            if span:
+                span.end(outputs=answer)
+            return answer
+
+    def _generate(self, question: str, evidence: list[dict[str, Any]]) -> dict[str, Any]:
         self.trace.clear()
         source_ids = {str(item["id"]) for item in evidence if "id" in item}
         if not evidence or not source_ids:
@@ -381,14 +389,19 @@ class AnswerGenerator:
             return self._non_answer(draft["status"])
         if draft["status"] == "needs_clarification":
             return self._non_answer(draft["status"])
-        # Display only the writer's chosen IDs, without changing claims or choosing evidence.
-        if (draft["citations"] and set(draft["citations"]) <= source_ids
-                and not re.search(r"\[S[0-9]+\]", draft["answer"])):
-            draft = {**draft, "answer": draft["answer"] + " " + " ".join(
-                f"[{source}]" for source in dict.fromkeys(draft["citations"]))}
-            self.trace.append({"stage": "citation_format", "method": "append_writer_selected_ids"})
-        if self._citation_error(draft, source_ids):
-            raise GenerationError("Answer contains invalid or missing citations", category="invalid_citations")
+        with trace_span("Pipeline / Check citations", inputs={"draft": draft,
+                                                                "available_source_ids": sorted(source_ids)}) as span:
+            # Display only the writer's chosen IDs, without changing claims or choosing evidence.
+            if (draft["citations"] and set(draft["citations"]) <= source_ids
+                    and not re.search(r"\[S[0-9]+\]", draft["answer"])):
+                draft = {**draft, "answer": draft["answer"] + " " + " ".join(
+                    f"[{source}]" for source in dict.fromkeys(draft["citations"]))}
+                self.trace.append({"stage": "citation_format", "method": "append_writer_selected_ids"})
+            error = self._citation_error(draft, source_ids)
+            if span:
+                span.end(outputs={"valid": error is None, "error": error, "draft": draft})
+            if error:
+                raise GenerationError("Answer contains invalid or missing citations", category="invalid_citations")
         verdict = self._verify(question, evidence, draft)
         if (verdict["verdict"] == "complete" and verdict["supported"] and verdict["complete"]
                 and not verdict["missing_steps"] and not verdict["version_conflicts"]

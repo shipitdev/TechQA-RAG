@@ -79,6 +79,21 @@ def test_custom_dataset_rejects_changed_reference():
         publish(Path('evaluations/fixtures/offline_demo.json'), client, dataset_name='existing')
 
 
+def test_saved_retrieval_shows_recorded_fields_only():
+    from datetime import datetime, timezone
+    from scripts.publish_langsmith import publish_saved_retrieval
+
+    root = Mock()
+    case = {'question_id': 'Q1', 'user_input': 'Example?', 'sources': [{'id': 'S1', 'text': 'Example text'}],
+            'selected_passages': [{'source_id': 'S1', 'start': 0, 'end': 12, 'text': 'Example text'}],
+            'retrieval_metrics': {'search_ms': 12, 'dense_candidates': 100}}
+    publish_saved_retrieval(root, case, datetime.now(timezone.utc))
+    assert root.create_child.call_args.args == ('Pipeline / Saved retrieval',)
+    search, pack = root.create_child.return_value.create_child.call_args_list
+    assert search.kwargs['outputs'] == {'detail': 'recorded_summary_only', 'search_ms': 12, 'dense_candidates': 100}
+    assert pack.kwargs['outputs']['selected_passages'] == [{'source_id': 'S1', 'start': 0, 'end': 12}]
+
+
 def test_imported_metric_children_include_verdict_cost_and_thread():
     from datetime import datetime, timezone
     from scripts.publish_langsmith import publish_ragas_children

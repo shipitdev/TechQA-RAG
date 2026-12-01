@@ -26,6 +26,41 @@ def status_feedback(metric, state, reason):
                 {'value': i + 1, 'label': label.replace('_', ' ')} for i, label in enumerate(METRIC_STATES)]}}
 
 
+def publish_saved_retrieval(run, case, timestamp):
+    """Show the recorded handoff without reconstructing unrecorded candidate lists."""
+    metrics = case.get('retrieval_metrics', {})
+    if not metrics and 'selected_passages' not in case:
+        return
+    metadata = {'thread_id': evaluation_thread(case), 'question_id': case['question_id'],
+                'replay': True, 'timestamp_basis': 'zero_duration_import'}
+
+    def post(parent, name, inputs, outputs):
+        child = parent.create_child(name, run_type='chain', inputs=inputs, outputs=outputs,
+                                    start_time=timestamp, end_time=timestamp, extra={'metadata': metadata})
+        child.post()
+        return child
+
+    retrieval = post(run, 'Pipeline / Saved retrieval', {'question_id': case['question_id']},
+                     {'state': 'recorded_handoff', 'source_ids': [s['id'] for s in case['sources']],
+                      'original_trace_id': case.get('langsmith_run_id')})
+    stages = (
+        ('Embed query', ('embed_ms', 'encoder_revision', 'query_cache_hits', 'query_cache_misses')),
+        ('Qdrant exact search', ('search_ms', 'dense_candidates')),
+        ('Rerank and fuse', ('rerank_ms', 'reranker_revision', 'primary_candidates',
+                             'metadata_candidates', 'reranked', 'pair_cache_hits', 'pair_cache_misses')),
+    )
+    for stage, keys in stages:
+        summary = {key: metrics[key] for key in keys if key in metrics}
+        if summary:
+            post(retrieval, stage, {}, {'detail': 'recorded_summary_only', **summary})
+    post(retrieval, 'Pack context', {}, {
+        'source_ids': [source['id'] for source in case['sources']],
+        'selected_passages': [{key: passage[key] for key in ('source_id', 'document_id', 'start', 'end', 'chunk_ids')
+                               if key in passage} for passage in case.get('selected_passages', [])],
+        'recorded_milliseconds': metrics.get('pack_ms'), 'tokens': metrics.get('context_tokens'),
+        'diagnostics': metrics.get('pack_diagnostics')})
+
+
 def publish_generation_children(run, case, timestamp):
     for event in case.get('generation', {}).get('trace', []):
         child = run.create_child('Pipeline / ' + event['stage'].title(), run_type='chain',
@@ -123,6 +158,7 @@ def publish(directory, client, ragas=None, *, dataset_name=None, experiment_pref
             extra={'metadata': {**metadata, 'timestamp_basis': 'import_time',
                                 'thread_id': evaluation_thread(case), 'duration_source': 'saved_generation_seconds' if measured else 'unavailable'}})
         run.post()
+        publish_saved_retrieval(run, case, end)
         publish_generation_children(run, case, end)
         if calls:
             usage = model_usage(calls, provider=calls[0].get('provider'), model=calls[0].get('model', ''))
