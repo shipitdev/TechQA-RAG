@@ -1,0 +1,66 @@
+{
+  "owner_reported_quality_comparison": {
+    "corpus": "IBM TechQA",
+    "cohort_questions": 133,
+    "source": "Aggregate figures supplied by the project owner from their evaluation records",
+    "per_case_artifacts_included": false,
+    "correctness_judging_method": null,
+    "metrics_percent": {
+      "ragas_context_precision": {"baseline": 72.0, "updated": 84.0},
+      "ragas_answer_relevancy": {"baseline": 66.0, "updated": 88.5},
+      "ragas_context_recall": {"baseline": 100.0, "updated": 100.0},
+      "answer_correctness": {"baseline": null, "updated": 89.0}
+    }
+  },
+  "v8_held_out_retrieval": {
+    "cohort": "Overlap-filtered TechQA development",
+    "indexed_articles": 28482,
+    "indexed_chunks": 99697,
+    "questions": 259,
+    "annotated_questions": 113,
+    "dense_article_hits_at_10": 95,
+    "reranked_and_fused_article_hits_at_10": 97,
+    "annotated_article_in_final_context": 92,
+    "contiguous_reference_coverage_at_least_90_percent_count": 85,
+    "additional_cases_with_usable_evidence_confirmed_by_assistant": 8,
+    "audited_evidence_coverage_count": 93,
+    "audited_evidence_coverage_definition": "Passes the contiguous reference rule or has usable evidence confirmed by excerpt review"
+  },
+  "v8_answer_sample": {
+    "questions": 24,
+    "answered": 12,
+    "withheld": 11,
+    "clarified": 1,
+    "generation_errors": 0,
+    "generation_latency_seconds": {"p50": 7.83, "p95": 12.04},
+    "citation_contract_passes": 12,
+    "citation_contract_checked": 12,
+    "assistant_rubric_review_of_released_answers": {
+      "main_answer_correct": 12,
+      "complete": 10,
+      "fully_supported_by_citations": 9,
+      "passed_all_three": 8,
+      "denominator": 12
+    },
+    "assistant_rubric_review_of_withholding_and_clarification": {
+      "justified": 8,
+      "unjustified": 2,
+      "unclear": 2
+    }
+  },
+  "retrieval_latency_comparison": {
+    "cohort": "Overlap-filtered TechQA development",
+    "questions": 259,
+    "conditions": "CPU versus Apple GPU reranking, warm models and empty per-query caches, through evidence selection",
+    "p95_seconds": {"cpu": 2.738855459, "apple_gpu": 1.660547542},
+    "article_hits_at_10_both_arms": 97,
+    "annotated_questions": 113,
+    "identical_evidence_payloads": 258
+  },
+  "exact_repeat_smoke_test": {
+    "unique_questions": 1,
+    "conditions": "One fresh request followed by its exact repeat. Fresh timing includes provider quota waits.",
+    "end_to_end_wall_seconds": {"fresh": 42.518257084, "cached": 2.977079833},
+    "model_calls": {"fresh": 4, "cached": 1}
+  }
+}
