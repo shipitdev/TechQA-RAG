@@ -149,3 +149,4 @@
 !/scripts/eval_layers.py
 
 !/evaluations/results/layered_audit_10.json
+!/evaluations/results/techqa_benchmarks.json
