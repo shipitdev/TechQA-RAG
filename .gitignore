@@ -5,6 +5,7 @@
 /.github/*
 !/.github/workflows/ci.yml
 !/.gitignore
+!/AGENTS.md
 !/README.md
 !/compose.yaml
 !/frontend/
