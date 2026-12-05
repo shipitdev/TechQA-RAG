@@ -76,7 +76,9 @@
 !/tests/test_ragas_eval.py
 !/tests/test_retrieval.py
 !/scripts/eval_suite.py
+!/scripts/eval_review.py
 !/tests/test_eval_suite.py
+!/tests/test_eval_review.py
 !/evaluations/
 /evaluations/*
 !/evaluations/overview.svg

@@ -96,6 +96,20 @@ uv pip install --python .venv-ragas/bin/python -r requirements-ragas.txt
 
 The request cap includes retries. `--max-requests 0` reuses cached judgments. Failed, skipped, and budget-exhausted cases are tracked separately. See [the RAGAS runner](scripts/eval_ragas.py) and [the evaluation CLI](scripts/eval_suite.py) for collection and comparison options.
 
+### Close out human review
+
+Human review remains a separate judgment from deterministic checks. Generate a blank scorecard for a saved case set, score correctness, completeness, citation support, and withholding, then validate the scorecard against the case manifest and aggregate it without copying private question, answer, reference, or note text.
+
+```bash
+python -m scripts.eval_review template \
+  --cases data/ragas/review --output data/app/reviews/review.csv
+python -m scripts.eval_review summarize \
+  --cases data/ragas/review --scores data/app/reviews/review.csv \
+  --output data/app/reviews/summary.json
+```
+
+Allowed answer values are `Pass`, `Fail`, and `Unclear`; withholding values are `Justified`, `Unjustified`, `Unclear`, or `Not applicable` where appropriate. Unclear and unreviewed judgments are excluded from rate denominators and reported separately. The scorecard preserves notes locally; the aggregate summary contains only case IDs, statuses, safe score fields, counts, and denominators.
+
 ### Inspect runs in LangSmith
 
 Set `LANGSMITH_API_KEY` and `LANGSMITH_TRACING=true` in the backend environment. Expand **Pipeline / Question** to inspect each retrieval and generation step. Use **Threads** to review related turns. Trace content includes source excerpts and private drafts, so use a private project.

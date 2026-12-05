@@ -103,6 +103,7 @@ Treat the implementation, tests, and saved artifacts as the source of truth over
 | `scripts/eval_budget.py` | Cross-process token-value ledger with file lock and standard-route pricing, used when `EVAL_BUDGET_FILE` is set. |
 | `scripts/eval_layers.py` | Collects supplied-evidence component cases and real API workflow cases (follow-up, same-session cache, session clear) for RAGAS. |
 | `scripts/eval_suite.py` | Deterministic `report` and `compare` CLI over saved case files/directories; citation contract, gold-document hit, outcome counts, judge flags, reference-claim coverage, paired regressions. |
+| `scripts/eval_review.py` | Human-review scorecard workflow: `template` creates blank case rows; `summarize` validates scores against the case manifest and emits a text-free aggregate with explicit denominators and unreviewed counts. |
 | `scripts/publish_langsmith.py` | Imports saved measurements and RAGAS verdicts into a LangSmith dataset/experiment with no new model calls; supports recorded retrieval/generation/token usage child spans and feedback metrics. |
 | `scripts/feedback_cases.py` | Human review workflow: `approve`, `export` approved feedback as a private RAGAS cohort, and `sync` pending LangSmith feedback. |
 
@@ -143,6 +144,7 @@ Treat the implementation, tests, and saved artifacts as the source of truth over
 | `tests/test_baseline.py`, `tests/test_retrieval.py`, `tests/test_chunking.py`, `tests/test_context_selection.py` | Grouping/BM25/retrieval metrics, RRF/packing, tokenizer offsets/coverage, metadata/evidence/rerank edge cases. |
 | `tests/test_ingest_html.py`, `tests/test_embeddings.py`, `tests/test_embeddings_structured.py` | HTML conversion/chunking, model input formatting, resumable encoder cache, rank ties, structured coverage status. |
 | `tests/test_eval_suite.py` | Deterministic report redaction, citation/outcome checks, cohort/judge guards, claim coverage, path traversal rejection. |
+| `tests/test_eval_review.py` | Human scorecard template/overwrite protection, status/value validation, clear/unreviewed denominator handling, membership/duplicate rejection, and private-text redaction. |
 | `tests/test_ragas_eval.py` | Training-only selection, metric input boundaries, request budget/retries, skipped/error/undefined states, judge cache draws, controlled RAGAS aggregation, collectors, budget ledger, metric trace verbosity. |
 | `tests/test_index_lifecycle.py`, `tests/test_import_qdrant.py`, `tests/test_observability.py` | Index adoption/staging/reuse/rollback/failure validation; cache path validation; retention and opt-in private traces. |
 | `tests/test_feedback.py`, `tests/test_tracing.py`, `tests/test_langsmith_export.py` | Session-bound private feedback, stable cloud sync, reviewer approval/export, trace nesting/failure isolation/token usage, replay import behavior. |
@@ -362,6 +364,13 @@ python -m scripts.eval_suite compare --baseline /tmp/eval-demo.json --candidate 
 - Report schema is `saved_case_checks_v1`. It computes `answer_coverage`, `selected_gold_document_hit_rate`, and `citation_contract_pass_rate` (the latter only over `answered` cases), records `outcomes`, per-case citation checks, RAGAS states/scores, heuristic judge version flags, reference-claim coverage derived from cached NLI verdicts, and operations usage. It intentionally redacts question/answer/reference text from the report.
 - Comparison requires identical schema, cohort fingerprint (question ID, input, reference, reference provenance), and case membership. Semantic score comparison is enabled only when both judge comparison IDs match; otherwise paired semantic deltas are omitted and `semantic_scores_comparable` is false. Flagged version-mismatch scores are excluded from comparable semantic pairs, raw scores remain unchanged.
 - `judge_version_flags` is a heuristic review aid based on version-like tokens in judge claims; it is not a correctness verdict.
+
+### Human review closeout (`scripts/eval_review.py`)
+
+- `template` loads a case file/directory via `eval_suite.load_cases` and writes a new CSV with columns `question_id,pipeline_status,correctness,completeness,citation_support,withholding,notes` (blank score cells). It refuses to overwrite an existing scorecard so reviewer work is preserved.
+- `summarize` accepts either `pipeline_status` or `status` as the status header, validates every score value (case-insensitive `Pass`/`Fail`/`Unclear`, `Justified`/`Unjustified`/`Unclear`, or `Not applicable`/`n/a` only where the case status makes it applicable), checks exact manifest membership, rejects duplicates/status drift, and requires no case to be silently omitted. Blank rows are reported as unreviewed rather than failing.
+- Aggregate schema is `human_review_summary_v1`: released-answer field counts with `pass_rate = pass/(pass+fail)`, all-three counts, withholding counts with `justified_rate = justified/(justified+unjustified)`, per-status withholding breakdown, operational error IDs, unreviewed case IDs, cohort fingerprint, and scorecard SHA-256. `Unclear` and unreviewed values are excluded from rate denominators and reported separately; rates are `null` when no denominator exists.
+- The summary contains case IDs, statuses, score fields, counts, and provenance only; it never copies question, answer, reference, evidence, or reviewer-note text. Keep the original CSV local and use a new output path for each review round.
 
 ### RAGAS collection and scoring (`scripts/eval_ragas.py`)
 
