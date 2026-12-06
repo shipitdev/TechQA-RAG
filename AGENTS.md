@@ -104,6 +104,7 @@ Treat the implementation, tests, and saved artifacts as the source of truth over
 | `scripts/eval_layers.py` | Collects supplied-evidence component cases and real API workflow cases (follow-up, same-session cache, session clear) for RAGAS. |
 | `scripts/eval_suite.py` | Deterministic `report` and `compare` CLI over saved case files/directories; citation contract, gold-document hit, outcome counts, judge flags, reference-claim coverage, paired regressions. |
 | `scripts/eval_review.py` | Human-review scorecard workflow: `template` creates blank case rows; `summarize` validates scores against the case manifest and emits a text-free aggregate with explicit denominators and unreviewed counts. |
+| `scripts/check_benchmarks.py` | Offline validator for `evaluations/results/techqa_benchmarks.json`: section presence, outcome sums, citation denominators, evidence-coverage arithmetic, latency fields, and review counts. |
 | `scripts/publish_langsmith.py` | Imports saved measurements and RAGAS verdicts into a LangSmith dataset/experiment with no new model calls; supports recorded retrieval/generation/token usage child spans and feedback metrics. |
 | `scripts/feedback_cases.py` | Human review workflow: `approve`, `export` approved feedback as a private RAGAS cohort, and `sync` pending LangSmith feedback. |
 
@@ -145,6 +146,7 @@ Treat the implementation, tests, and saved artifacts as the source of truth over
 | `tests/test_ingest_html.py`, `tests/test_embeddings.py`, `tests/test_embeddings_structured.py` | HTML conversion/chunking, model input formatting, resumable encoder cache, rank ties, structured coverage status. |
 | `tests/test_eval_suite.py` | Deterministic report redaction, citation/outcome checks, cohort/judge guards, claim coverage, path traversal rejection. |
 | `tests/test_eval_review.py` | Human scorecard template/overwrite protection, status/value validation, clear/unreviewed denominator handling, membership/duplicate rejection, and private-text redaction. |
+| `tests/test_check_benchmarks.py` | Published benchmark summary passes; inconsistent outcome sums, denominators, coverage, latency, and review counts are rejected. |
 | `tests/test_ragas_eval.py` | Training-only selection, metric input boundaries, request budget/retries, skipped/error/undefined states, judge cache draws, controlled RAGAS aggregation, collectors, budget ledger, metric trace verbosity. |
 | `tests/test_index_lifecycle.py`, `tests/test_import_qdrant.py`, `tests/test_observability.py` | Index adoption/staging/reuse/rollback/failure validation; cache path validation; retention and opt-in private traces. |
 | `tests/test_feedback.py`, `tests/test_tracing.py`, `tests/test_langsmith_export.py` | Session-bound private feedback, stable cloud sync, reviewer approval/export, trace nesting/failure isolation/token usage, replay import behavior. |
@@ -353,6 +355,12 @@ The indexed snapshot is documented as **28,482 articles and 99,697 chunks**. Thi
 - Reproducible in-repo historical results use smaller cohorts and explicit judge flags. Check each artifact's `scope`, `metrics`, `denominators`, `limitations`, `judge`, and `provenance` before comparing numbers.
 - `evaluations/overview.svg` is a conceptual layer diagram and may retain older wording such as planned/pending work; the latest saved benchmark summary lives in `evaluations/results/techqa_benchmarks.json` and the latest local research notes are outside this published checkout.
 
+### Benchmark summary integrity (`scripts/check_benchmarks.py`)
+
+- Validates `evaluations/results/techqa_benchmarks.json` without model or network calls and is run in CI after the synthetic report step.
+- Checks required sections; owner-reported metric percentages and provenance fields; held-out annotation bounds; deterministic versus assistant-confirmed coverage arithmetic; V8 outcome totals (answered + withheld + clarified + errors == questions); citation checked/pass denominators; latency ordering/finiteness; released and withholding review denominators; retrieval-latency cohort bounds; and nonnegative exact-repeat wall times/model calls.
+- It validates internal consistency, not the truth of owner-reported metrics or human judgments. The README's 133-question figures still need their missing per-case artifacts and judging method to become independently reproducible.
+
 ### Deterministic evaluation CLI (`scripts/eval_suite.py`)
 
 ```bash
@@ -426,7 +434,7 @@ npm audit --audit-level=high
 npm run build
 ```
 
-CI (`.github/workflows/ci.yml`) runs two jobs with `RAGAS_DO_NOT_TRACK=true`, `LANGSMITH_TRACING=false`, `HF_HUB_OFFLINE=1`, and empty Groq keys in the Python job: Python 3.13 install/test + free evaluation fixture report; Node 22 `npm ci`, high-severity audit gate, frontend contract test, typecheck, lint, and build. The suite is designed for clean checkouts with no data, weights, keys, or Qdrant server.
+CI (`.github/workflows/ci.yml`) runs two jobs with `RAGAS_DO_NOT_TRACK=true`, `LANGSMITH_TRACING=false`, `HF_HUB_OFFLINE=1`, and empty Groq keys in the Python job: Python 3.13 install/test + free evaluation fixture report + benchmark-summary consistency check; Node 22 `npm ci`, high-severity audit gate, frontend contract test, typecheck, lint, and build. The suite is designed for clean checkouts with no data, weights, keys, or Qdrant server.
 
 Test conventions: fake search/writer/generator objects, in-memory Qdrant (`QdrantClient(':memory:')`), temporary paths and SQLite, monkeypatched provider seams, and `tests/conftest.py` autouse tracing disable. RAGAS tests use `pytest.importorskip('ragas')` and controlled judges/embeddings when checking real aggregation. Do not add network-dependent tests to the offline suite.
 
@@ -478,6 +486,7 @@ python -m scripts.manage_index stage --updates /path/to/updates.json
 python -m scripts.manage_index activate BUILD_ID
 python -m scripts.manage_index backup /path/to/new-backup-directory
 python -m scripts.manage_index restore /path/to/backup-directory
+python -m scripts.check_benchmarks
 python -m scripts.eval_ragas run --cases data/ragas/review/completed.json --metrics context_precision context_recall --limit 5 --max-requests 20
 python -m scripts.eval_layers --pipeline PIPELINE_DIR --output OUTPUT_DIR --component-ids ID1 ID2 --workflow-root ROOT_ID --followup FOLLOWUP_TEXT
 python -m scripts.publish_langsmith --cases CASES_DIR_OR_FILE [--ragas RAGAS_REPORT]

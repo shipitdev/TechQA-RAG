@@ -82,7 +82,10 @@ python -m scripts.eval_suite report \
 python -m scripts.eval_suite compare \
   --baseline /tmp/eval-demo.json --candidate /tmp/eval-demo.json \
   --output /tmp/eval-diff.json
+python -m scripts.check_benchmarks
 ```
+
+The last command verifies outcome totals, citation-contract counts, evidence-coverage arithmetic, latency fields, and review denominators in the published benchmark summary. CI runs the same offline check.
 
 For a saved real run, pass matching case and judge artifacts to the suite. To score cases with RAGAS, install its separate environment and select the metrics explicitly.
 

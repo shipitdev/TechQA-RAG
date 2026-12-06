@@ -79,6 +79,8 @@
 !/scripts/eval_review.py
 !/tests/test_eval_suite.py
 !/tests/test_eval_review.py
+!/scripts/check_benchmarks.py
+!/tests/test_check_benchmarks.py
 !/evaluations/
 /evaluations/*
 !/evaluations/overview.svg
