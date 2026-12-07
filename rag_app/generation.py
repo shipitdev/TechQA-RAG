@@ -344,10 +344,10 @@ class AnswerGenerator:
         return None
 
     @staticmethod
-    def _non_answer(status: str) -> dict[str, Any]:
+    def _non_answer(status: str, reason: str) -> dict[str, Any]:
         if status == "needs_clarification":
-            return {"status": status, "answer": "Please clarify the product, version, or condition needed to identify supported guidance.", "citations": []}
-        return {"status": "insufficient_evidence", "answer": "The available sources do not support a complete answer.", "citations": []}
+            return {"status": status, "answer": "Please clarify the product, version, or condition needed to identify supported guidance.", "citations": [], "withholding_reason": reason}
+        return {"status": "insufficient_evidence", "answer": "The available sources do not support a complete answer.", "citations": [], "withholding_reason": reason}
 
     def _verify(self, question: str, evidence: list[dict[str, Any]], draft: dict[str, Any]) -> dict[str, Any]:
         result = self._call("verify", build_messages(
@@ -371,6 +371,27 @@ class AnswerGenerator:
         if result["unsupported_claims"]:
             result.update(verdict="evidence_gap", supported=False, complete=False)
         return result
+
+    @staticmethod
+    def _verdict_reason(verdict: dict[str, Any]) -> str | None:
+        if (verdict["verdict"] == "complete" and verdict["supported"] and verdict["complete"]
+                and not verdict["missing_steps"] and not verdict["version_conflicts"]
+                and not verdict["unsupported_claims"]):
+            return None
+        if verdict["version_conflicts"]:
+            return "version_conflict"
+        if verdict["verdict"] == "clarify":
+            return "clarification_required"
+        if verdict["unsupported_claims"]:
+            return "unsupported_claims"
+        if verdict["missing_steps"]:
+            return "missing_steps"
+        if not verdict["supported"]:
+            return "unsupported_answer"
+        if not verdict["complete"]:
+            return "incomplete_answer"
+        return "evidence_gap"
+
     def generate(self, question: str, evidence: list[dict[str, Any]]) -> dict[str, Any]:
         with trace_span("Pipeline / Generation", inputs={"question": question,
                                                           "source_ids": [item.get("id") for item in evidence]}) as span:
@@ -383,12 +404,12 @@ class AnswerGenerator:
         self.trace.clear()
         source_ids = {str(item["id"]) for item in evidence if "id" in item}
         if not evidence or not source_ids:
-            return self._non_answer("insufficient_evidence")
+            return self._non_answer("insufficient_evidence", "no_evidence")
         draft = self._write(question, evidence)
         if draft["status"] == "insufficient_evidence":
-            return self._non_answer(draft["status"])
+            return self._non_answer(draft["status"], "writer_insufficient_evidence")
         if draft["status"] == "needs_clarification":
-            return self._non_answer(draft["status"])
+            return self._non_answer(draft["status"], "writer_needs_clarification")
         with trace_span("Pipeline / Check citations", inputs={"draft": draft,
                                                                 "available_source_ids": sorted(source_ids)}) as span:
             # Display only the writer's chosen IDs, without changing claims or choosing evidence.
@@ -403,10 +424,9 @@ class AnswerGenerator:
             if error:
                 raise GenerationError("Answer contains invalid or missing citations", category="invalid_citations")
         verdict = self._verify(question, evidence, draft)
-        if (verdict["verdict"] == "complete" and verdict["supported"] and verdict["complete"]
-                and not verdict["missing_steps"] and not verdict["version_conflicts"]
-                and not verdict["unsupported_claims"]):
+        reason = self._verdict_reason(verdict)
+        if reason is None:
             return draft
         if verdict["verdict"] == "clarify" or verdict["version_conflicts"]:
-            return self._non_answer("needs_clarification")
-        return self._non_answer("insufficient_evidence")
+            return self._non_answer("needs_clarification", reason)
+        return self._non_answer("insufficient_evidence", reason)

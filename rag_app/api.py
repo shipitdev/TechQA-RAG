@@ -219,7 +219,7 @@ def create_app(retriever=None, generator=None, resolver=None, provider=None):
                             span.end(outputs=resolved)
                     if stopped(): return
                     if resolved.get('needs_clarification'):
-                        result = {'status': 'needs_clarification', 'answer': 'Please clarify the product, version, or issue you mean.', 'sources': []}
+                        result = {'status': 'needs_clarification', 'answer': 'Please clarify the product, version, or issue you mean.', 'sources': [], 'withholding_reason': 'followup_clarification_required'}
                     else:
                         dependent = bool(resolved.get('dependent'))
                         question = resolved['question'] if dependent else body.question
@@ -254,12 +254,12 @@ def create_app(retriever=None, generator=None, resolver=None, provider=None):
                     generation_started = time.monotonic()
                     emit('stage', {'stage': 'writing_and_verifying'})
                     if stopped(): return
-                    answer = generate.generate(question, sources) if sources else {'status': 'insufficient_evidence', 'answer': 'No supporting evidence was retrieved.', 'citations': []}
+                    answer = generate.generate(question, sources) if sources else {'status': 'insufficient_evidence', 'answer': 'No supporting evidence was retrieved.', 'citations': [], 'withholding_reason': 'no_evidence'}
                     if stopped(): return
                     generation_ms = round((time.monotonic()-generation_started)*1000,2)
                     trace = list(getattr(generate,'trace',[]))
                     private_trace = {'question':question,'retrieval':retrieved,'generation':trace}
-                    answer = {key: answer[key] for key in ('status', 'answer', 'citations') if key in answer}
+                    answer = {key: answer[key] for key in ('status', 'answer', 'citations', 'withholding_reason') if key in answer}
                     generation_stages = [
                         {'stage': step['stage'], 'milliseconds': step.get('milliseconds'),
                          'verdict': step.get('result', {}).get('verdict'),
@@ -294,6 +294,8 @@ def create_app(retriever=None, generator=None, resolver=None, provider=None):
                     answers.put(session.id, identity, result, session_expires_at=session.expires_at)
                 result['request_id'] = rid
                 result.setdefault('metrics', {})['total_ms'] = round((time.monotonic() - started) * 1000, 2)
+                if result.get('withholding_reason'):
+                    result['metrics']['withholding_reason'] = result['withholding_reason']
                 result['presentation_status'] = ('direct_' + os.getenv('RAG_LLM_PROVIDER', 'groq')) if result.get('openui') else 'verified_text_fallback'
                 provider = runtime.get('provider')
                 if provider:

@@ -5,12 +5,14 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { citationLinks, VerifiedUI } from "@/lib/verified-ui";
 import type { VerifiedSource } from "@/lib/verified-ui-contract";
+import { nonAnswerCopy } from "@/lib/withholding-copy";
 
 type Stage = { name: string; message?: string; state: "active" | "complete" };
 type FinalEvent = {
   request_id?: string;
   langsmith_url?: string;
   status: "answered" | "needs_clarification" | "insufficient_evidence" | string;
+  withholding_reason?: string;
   answer?: string;
   sources?: VerifiedSource[];
   openui?: string;
@@ -305,6 +307,7 @@ export default function Workspace() {
   const sources = result?.sources || retrievedSources;
   const runDetails = result || failedRun;
   const showGeneratedUi = result?.status === "answered" && result.genUiValid && result.openui;
+  const nonAnswer = result && result.status !== "answered" ? nonAnswerCopy(result.status, result.withholding_reason) : null;
 
   return (
     <main className="workspace-shell">
@@ -406,8 +409,8 @@ export default function Workspace() {
                   </>
                 ) : (
                   <div className="nonanswer-panel" role="status">
-                    <strong>{result.status === "needs_clarification" ? "A detail is needed before I can answer." : "I couldn’t verify an answer from the available sources."}</strong>
-                    <p>{result.status === "needs_clarification" ? "Refine your question with the missing system, version, or context and ask again." : "Try a narrower question or check that the relevant documents are in this knowledge base."}</p>
+                    <strong>{nonAnswer?.title}</strong>
+                    <p>{nonAnswer?.body}</p>
                   </div>
                 )}
                 {result.request_id && (

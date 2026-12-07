@@ -27,6 +27,7 @@
 !/frontend/src/components/workspace.tsx
 !/frontend/src/lib/verified-ui-contract.ts
 !/frontend/src/lib/verified-ui.tsx
+!/frontend/src/lib/withholding-copy.ts
 !/frontend/tests/genui-contract.test.mjs
 !/frontend/tests/genui-fixtures.json
 !/frontend/tsconfig.json

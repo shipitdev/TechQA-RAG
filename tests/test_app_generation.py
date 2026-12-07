@@ -423,3 +423,35 @@ def test_reasoning_switch_is_explicit_and_validated():
     assert p.usage[0]['thinking'] == 'enabled'
     with pytest.raises(ValueError):
         GroqREST(api_key='test', thinking='invalid')
+
+
+def test_withholding_reasons_are_specific_and_draft_free():
+    evidence = [{'id': 'S1', 'text': 'Use command X.'}]
+    generator = AnswerGenerator(lambda *args: (_ for _ in ()).throw(AssertionError('unexpected call')))
+    result = generator.generate('How?', [])
+    assert result['status'] == 'insufficient_evidence'
+    assert result['withholding_reason'] == 'no_evidence'
+    for status, reason in (('insufficient_evidence', 'writer_insufficient_evidence'),
+                           ('needs_clarification', 'writer_needs_clarification')):
+        reply = {'status': status, 'answer': 'PRIVATE DRAFT', 'citations': []}
+        result = AnswerGenerator(lambda prompt, schema, reply=reply: dict(reply)).generate('How?', evidence)
+        assert result['status'] == status and result['withholding_reason'] == reason
+        assert 'PRIVATE DRAFT' not in result['answer']
+    base = AnswerGeneratorTests.complete.copy()
+    cases = [
+        ({**base, 'verdict': 'evidence_gap', 'supported': False, 'complete': False,
+          'unsupported_claims': ['unsupported']}, 'insufficient_evidence', 'unsupported_claims'),
+        ({**base, 'verdict': 'evidence_gap', 'supported': False, 'complete': False},
+         'insufficient_evidence', 'unsupported_answer'),
+        ({**base, 'complete': False, 'missing_steps': ['step']}, 'insufficient_evidence', 'missing_steps'),
+        ({**base, 'complete': False}, 'insufficient_evidence', 'incomplete_answer'),
+        ({**base, 'version_conflicts': ['version']}, 'needs_clarification', 'version_conflict'),
+        ({**base, 'verdict': 'clarify', 'supported': False, 'complete': False},
+         'needs_clarification', 'clarification_required'),
+    ]
+    for verdict, status, reason in cases:
+        answers = iter([AnswerGeneratorTests.answer.copy(), verdict])
+        result = AnswerGenerator(lambda *args, answers=answers: next(answers)).generate('How?', evidence)
+        assert result['status'] == status and result['withholding_reason'] == reason
+    accepted, _ = AnswerGeneratorTests().run_with([AnswerGeneratorTests.answer.copy(), base.copy()])
+    assert accepted['status'] == 'answered' and 'withholding_reason' not in accepted

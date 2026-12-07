@@ -189,3 +189,16 @@ def test_quota_error_explains_when_to_retry(isolated_root):
     response = client.post('/ask', json={'question': 'How do I restart?'})
     assert 'Retry after your provider quota resets' in response.text
     assert 'event: final' not in response.text
+
+
+def test_withholding_reason_reaches_final_and_metrics_without_draft(isolated_root):
+    from rag_app.generation import AnswerGenerator
+    replies = iter([{'status': 'insufficient_evidence', 'answer': 'PRIVATE DRAFT', 'citations': []}])
+    writer = AnswerGenerator(lambda *args: next(replies))
+    client = TestClient(api.create_app(Search(), writer))
+    response = client.post('/ask', json={'question': 'Question?'})
+    final = json.loads(response.text.split('event: final\ndata: ', 1)[1].split('\n\n', 1)[0])
+    assert final['status'] == 'insufficient_evidence'
+    assert final['withholding_reason'] == 'writer_insufficient_evidence'
+    assert final['metrics']['withholding_reason'] == 'writer_insufficient_evidence'
+    assert 'PRIVATE DRAFT' not in response.text

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inspectUi, getUiSystemPrompt } from '../src/lib/verified-ui-contract.ts';
+import { nonAnswerCopy } from '../src/lib/withholding-copy.ts';
 
 const sources=[{id:'S1',title:'Configuration guide',text:'Use CqServerConn.properties. Read the file before changing settings.'},{id:'S2',title:'Platform guide',text:'Linux and Windows have documented alternatives.'}];
 const inspect=(program)=>inspectUi(program,sources);
@@ -55,4 +56,15 @@ test('browser origin follows the request host when Next normalizes localhost',as
   if(original===undefined)delete process.env.APP_ORIGIN;
   else process.env.APP_ORIGIN=original;
  }
+});
+
+test('withholding reasons produce specific safe non-answer copy',()=>{
+ const evidence=nonAnswerCopy('insufficient_evidence','no_evidence');
+ assert.match(evidence.body,/No supporting evidence/);
+ const conflict=nonAnswerCopy('needs_clarification','version_conflict');
+ assert.match(conflict.body,/conflicting version/);
+ const incomplete=nonAnswerCopy('insufficient_evidence','missing_steps');
+ assert.match(incomplete.body,/every required part/);
+ assert.equal(nonAnswerCopy('insufficient_evidence').body,'Try a narrower question or check that the relevant documents are in this knowledge base.');
+ assert.equal(nonAnswerCopy('unexpected_status').title,'I couldn’t verify an answer from the available sources.');
 });
