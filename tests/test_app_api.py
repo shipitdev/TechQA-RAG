@@ -202,3 +202,49 @@ def test_withholding_reason_reaches_final_and_metrics_without_draft(isolated_roo
     assert final['withholding_reason'] == 'writer_insufficient_evidence'
     assert final['metrics']['withholding_reason'] == 'writer_insufficient_evidence'
     assert 'PRIVATE DRAFT' not in response.text
+
+
+def test_exact_repeat_skips_followup_resolver_for_cached_standalone_answer(isolated_root):
+    search, writer = Search(), Writer()
+    class CountingResolver:
+        def __init__(self):
+            self.calls = []
+        def resolve(self, question, context):
+            self.calls.append((question, context))
+            return {'dependent': False, 'question': 'must be ignored', 'needs_clarification': False}
+    resolver = CountingResolver()
+    client = TestClient(api.create_app(search, writer, resolver))
+    assert client.post('/ask', json={'question': 'How do I restart?'}).status_code == 200
+    for _ in range(2):
+        response = client.post('/ask', json={'question': 'How do I restart?'})
+        final = json.loads(response.text.split('event: final\ndata: ', 1)[1].split('\n\n', 1)[0])
+        assert final['metrics']['answer_cache_hit'] is True
+    assert resolver.calls == []
+    assert len(search.questions) == len(writer.calls) == 1
+
+
+def test_dependent_followup_still_resolves_each_turn(isolated_root):
+    search, writer = Search(), Writer()
+    class Resolver:
+        def __init__(self):
+            self.calls = []
+        def resolve(self, question, context):
+            self.calls.append(question)
+            dependent = question == 'What about version 2?'
+            return {'dependent': dependent,
+                    'question': 'How do I restart version 2?' if dependent else question,
+                    'needs_clarification': False}
+    resolver = Resolver()
+    client = TestClient(api.create_app(search, writer, resolver))
+    client.post('/ask', json={'question': 'How do I restart?'})
+    second = client.post('/ask', json={'question': 'What about version 2?'})
+    second_final = json.loads(second.text.split('event: final\ndata: ', 1)[1].split('\n\n', 1)[0])
+    assert second_final['status'] == 'answered'
+    assert resolver.calls == ['What about version 2?']
+    assert search.questions == ['How do I restart?', 'How do I restart version 2?']
+    assert len(writer.calls) == 2
+    third = client.post('/ask', json={'question': 'What about version 2?'})
+    third_final = json.loads(third.text.split('event: final\ndata: ', 1)[1].split('\n\n', 1)[0])
+    assert third_final['status'] == 'answered'
+    assert resolver.calls == ['What about version 2?', 'What about version 2?']
+    assert len(search.questions) == len(writer.calls) == 3

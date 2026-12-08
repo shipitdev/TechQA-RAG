@@ -170,8 +170,10 @@ Browser workspace
   -> POST /api/ask (Next route: origin/body checks, cookie and SSE proxy)
   -> POST /ask (FastAPI)
      -> origin/input validation, session lookup/create, rate limit, admission slot
-     -> serial worker thread and optional follow-up resolution
-     -> exact answer-cache lookup
+     -> serial worker thread
+     -> exact standalone answer-cache fast path (skip resolver on hit)
+     -> optional follow-up resolution (dependent questions)
+     -> contextual exact answer-cache lookup
      -> Retriever.retrieve: Gemma query vector -> exact Qdrant search -> BGE rerank -> RRF -> evidence packing
      -> AnswerGenerator.generate: writer -> Python citation check -> verifier
      -> optional OpenUI presentation generation and validation
@@ -207,7 +209,7 @@ SSE event sequence on `/ask`:
 - Per-client ask limit: 10 requests per rolling 60 seconds for both session key and client IP key (each ask counts against both).
 - Admission: up to 5 concurrent admitted requests (`BoundedSemaphore(5)`), but actual retrieval/generation is serialized behind one lock. Queue wait is 30 seconds; total request deadline is 180 seconds (passed to provider as a shared deadline).
 - Session store: opaque URL-safe cookie from `secrets.token_urlsafe(32)`, 30-minute idle expiry, 256-session cap, last 6 exchanges kept verbatim, 4,000-token recent-history budget, 1,000-token summary budget. Compaction calls the injected summarizer; cancelled/failed updates do not commit history.
-- Answer cache: in-memory, session-scoped, TTL 86,400 seconds, 512 entries, 1 GiB bytes cap. Only `answered` results are stored. Identity includes resolved question, dependent conversation context, pipeline fingerprint, index identity, provider/model, prompt version, max output tokens, and thinking mode. `regenerate=true` or explicit regeneration text bypasses the cache.
+- Answer cache: in-memory, session-scoped, TTL 86,400 seconds, 512 entries, 1 GiB bytes cap. Only `answered` results are stored. Identity includes resolved question, dependent conversation context, pipeline fingerprint, index identity, provider/model, prompt version, max output tokens, and thinking mode. For sessions with history and a resolver, `/ask` first looks up the raw question as a standalone identity; a hit returns the cached standalone answer without calling the resolver. On a miss it resolves the follow-up, then uses the contextual identity. `regenerate=true` or explicit regeneration text bypasses the cache.
 - Feedback snapshots: in-memory bounded store (TTL 1,800 seconds, 256 entries, 32 MiB) keyed by session and request ID; persistent records under `data/app/feedback/` include question, resolved question, answer, sources, private trace, versions, and feedback.
 - Pipeline fingerprint (`pipeline_version`) hashes runtime code (`rag_app/*.py`, `scripts/context_selection.py`, `frontend/src/lib/*`), `models-embeddings.json`, `data/indexes/active.json`, and selected data manifests when present. Prompt version is tracked separately in generation.
 - Retriever caches live in SQLite at `data/app/retrieval_cache.sqlite`: query vectors capped at 2,048 rows; pair scores capped at 50,000 rows.
@@ -255,7 +257,7 @@ Important constants and behaviors:
 
 - `ConversationResolver` runs only when the session has prior exchanges and a resolver is configured. It receives original question plus summary and recent exchanges, and returns `{dependent, question, needs_clarification}`. If not dependent, the original question is preserved exactly. If clarification is needed, `/ask` emits a canonical clarification response and does not retrieve or generate.
 - `history_summarizer` compresses older exchanges while preserving product names, versions, errors, constraints, corrections, and conflicts. SessionStore keeps a copy during compaction so failed/cancelled updates do not corrupt history.
-- Current nuance: because resolver runs before exact answer-cache lookup, a repeated question in a session with history can still incur one resolver provider call even when the final answer is served from cache. This is why historical exact-repeat smoke metrics show 1 cached model call.
+- Exact standalone repeats are served from the pre-resolver cache fast path, so they make zero model calls. A raw question that was previously answered as a contextual/dependent follow-up is not present under the standalone identity and still runs through the resolver and contextual cache lookup. Contextual cache identity changes when the session context changes, so a repeated dependent follow-up can resolve and generate again.
 
 ### Writer, citation contract, and verifier
 
@@ -414,7 +416,7 @@ These are the headline records in `evaluations/results/techqa_benchmarks.json` a
 - Owner-reported 133-question RAGAS comparison: context precision 72.0% -> 84.0%, answer relevancy 66.0% -> 88.5%, context recall 100% -> 100%, answer correctness 89% (per-case data/judging method absent).
 - V8 held-out retrieval: 259 overlap-filtered questions, 113 annotated; dense article Recall@10 95/113 (84.1%), reranked/RRF 97/113 (85.8%), annotated article in final context 92/113 (81.4%), audited evidence coverage 93/113 (82.3%; 85 deterministic + 8 assistant-confirmed). Separate 24-case V8 answer sample: 12 answered, 11 withheld, 1 clarified, 0 errors, 12/12 released answers passed citation format/ID checks; local assistant review had 8/12 pass all three quality checks and 8/12 withholdings justified, with human review pending.
 - Retrieval latency benchmark (259 questions, warm models, empty per-query caches): CPU p95 2.739 s -> Apple GPU p95 1.661 s (39.4% lower), same article Recall@10, 258/259 identical evidence payloads. GPU reranking is not currently wired into serving.
-- Exact-repeat smoke: fresh 42.5 s / 4 model calls -> cached 3.0 s / 1 model call (the cached call is the follow-up resolver; see section 5).
+- Exact-repeat smoke (historical artifact recorded before the pre-resolver cache fast path): fresh 42.5 s / 4 model calls -> cached 3.0 s / 1 model call; that cached call was the follow-up resolver. Current tests cover zero-model-call standalone repeats; refresh the live artifact after a new measured run.
 
 ## 9. Tests and CI
 
@@ -503,7 +505,7 @@ python -m scripts.feedback_cases export --output NEW_DIRECTORY
 - **Released-answer metrics are conditional.** RAGAS answer metrics skip withheld/clarified cases; citation-contract rate has only released answers in its denominator. Global refusal accuracy lacks independently reviewed negative cases.
 - **No repair loop now.** `rag_app/generation.py` (used by the API and evaluation collectors) implements one writer and one verifier. Historical v5 artifacts and the browser `activityLabels` map still mention `repair`; treat that as stale/historical unless code is changed deliberately.
 - **GPU reranker is a candidate, not serving.** All runtime retrieval/reranker policies in `rag_app/retriever.py` are CPU; only benchmark artifacts describe Apple GPU/MPS speedups. Adding MPS requires a serving-path fallback and parity checks.
-- **Cached repeats can still call the follow-up resolver.** The current `/ask` order resolves follow-ups before exact answer-cache lookup. If optimizing to zero-call repeats, preserve dependent-question behavior and update tests/benchmarks.
+- **Exact standalone repeats bypass resolution; dependent follow-ups do not.** `test_exact_repeat_skips_followup_resolver_for_cached_standalone_answer` and `test_dependent_followup_still_resolves_each_turn` pin this behavior. The published exact-repeat artifact predates the fast path and should be refreshed only from a new measured run.
 - **Frontend Groq copy is hardcoded in places.** The backend supports TokenHarbor, but sidebar/privacy/status text assumes Groq. Update UI copy/status mapping if provider-agnostic messaging matters.
 - **Evaluation safety.** Do not silently alter references, cohort membership, judge settings, metric definitions, or flagged scores. Preserve `scope`, `limitations`, states, denominators, and failure counts. Judge cache is keyed on settings/prompt/schema/draw; changing any of those invalidates reuse or changes comparability. `EvaluationBudget` is a standard-route token-value proxy, not billing.
 - **Privacy.** Prompts, evidence, private traces, feedback snapshots, and evaluation cases can contain private support content. Keep them local; LangSmith should use a private project; feedback/exports use restrictive permissions. Do not log raw drafts or provider responses in public metrics.
