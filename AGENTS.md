@@ -139,7 +139,7 @@ Treat the implementation, tests, and saved artifacts as the source of truth over
 |---|---|
 | `tests/test_app_api.py` | API SSE, session/cache isolation, origin/input validation, private fields, error safe messages, index reload, evidence-before-answer ordering. |
 | `tests/test_app_generation.py` | Writer/verifier outcomes, citation checks, schema strictness, provider retry/quota/error behavior, role separation, TokenHarbor transport, resolver/summarizer. |
-| `tests/test_app_retriever.py` | Exact search, offline metadata/evidence behavior, caches, index identity, fail-closed activation, trace handoffs. |
+| `tests/test_app_retriever.py` | Exact search, offline metadata/evidence behavior, reranker batching/cache policy, caches, index identity, fail-closed activation, trace handoffs. |
 | `tests/test_app_presentation.py` | Presentation approval/fallback, cited-source-only verification, role separation. |
 | `tests/test_app_state.py` | Session expiry/compaction/summarization and answer-cache scope/eviction/byte bounds. |
 | `tests/test_app_storage.py` | Source store round trip and rollback on invalid prepared input. |
@@ -222,7 +222,7 @@ SSE event sequence on `/ask`:
 2. Format the query with the Gemma query prefix from `models-embeddings.json` (`task: question answering | query: `), check/reuse the query-vector cache, otherwise encode on CPU with local `google/embeddinggemma-2` (revision `f9972ac22e696a105c482202646979e33e4b5a1e`), normalize, and verify dimension 768, finite values, and unit norm.
 3. Search Qdrant with exact search (`SearchParams(exact=True)`) for the active collection, limit 100, payload included. The default collection is `techqa_html_v1_gemma2`; QDRANT_URL defaults to `http://127.0.0.1:6333`.
 4. For each point, require matching `corpus_version` (`html_v1`), non-empty `chunk_id`, and when a manifest is active, matching `index_build_id`. Load the chunk and document from `SourceStore` and reject payload/source document mismatches.
-5. Rerank substantive candidates only: metadata-looking chunks are excluded from the cross-encoder, and at most the first 20 substantive candidates are scored. The BGE reranker is pinned to revision `2cfc18c9415c912f9d8155881c133215df768a70`, CPU float32, max length 512, batch size 16. Scores are individually cached by reranker policy, question, and passage.
+5. Rerank substantive candidates only: metadata-looking chunks are excluded from the cross-encoder, and at most the first 20 substantive candidates are scored. The BGE reranker is pinned to revision `2cfc18c9415c912f9d8155881c133215df768a70`, CPU float32, max length 512, sorted into length-ordered batches (default batch size 8; `RAG_RERANKER_BATCH_SIZE`, `RAG_RERANKER_SORT_BY_LENGTH`). Scores are mapped back to original candidate order and individually cached by reranker policy (including batching settings), question, and passage.
 6. Fuse dense order and cross-encoder order with reciprocal rank fusion (`k=60`, one-based ranks, deduplicated branches). Metadata chunks are appended after fused substantive chunks. Diagnostic counts include dense, primary, metadata, and reranked candidate counts.
 7. Pack evidence with the serving packer: 4,096 BGE-token budget, at most 5 primary passages per document, at most 8 documents, metadata skipped, document leads included when eligible (opening prose <= 768 tokens), and qualifying following notes attached when they fit. Overlaps are merged transitively; see `scripts/context_selection.py` for exact behavior.
 8. Return `sources` numbered `S1`, `S2`, ... with `id`, `document_id`, `chunk_id`, `title`, `url` (from `metadata.canonicalUrl`), and excerpt `text`, plus `selected_passages`, candidate/ranked IDs, candidate-document map, packed context, tokens, and metrics (`embed_ms`, `search_ms`, `rerank_ms`, `pack_ms`, cache counts, selector hash).
@@ -462,6 +462,7 @@ Test conventions: fake search/writer/generator objects, in-memory Qdrant (`Qdran
 | `UI_INTERNAL_URL` | presentation | Internal frontend URL for `/api/ui-spec` and `/api/ui-validate`; default `http://127.0.0.1:3000`. |
 | `ENABLE_GENUI` | API | `1` (default) attempts optional OpenUI; `0` skips it. |
 | `RAG_RERANKER_DIR` | retriever | Absolute or project-relative reranker path override. |
+| `RAG_RERANKER_BATCH_SIZE`, `RAG_RERANKER_SORT_BY_LENGTH` | retriever | Positive batch size (default 8) and length-sorting switch (default 1/true); batching settings enter the reranker cache key. |
 | `RAG_TRACE_DIR`, `RAG_METRICS_DIR` | observability | Opt-in private trace directory and metrics directory override. |
 | `LANGSMITH_API_KEY`, `LANGSMITH_TRACING`, `LANGSMITH_PROJECT`, `LANGSMITH_EVAL_PROJECT` | tracing, feedback, eval/publish | LangSmith credentials, enablement, and project names. |
 | `EVAL_BUDGET_FILE` | generation, eval_ragas | Shared token-value ledger path for budgeted evaluation runs. |
