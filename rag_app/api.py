@@ -97,7 +97,7 @@ def create_app(retriever=None, generator=None, resolver=None, provider=None):
     @app.get('/health/ready')
     def ready():
         if retriever is not None:
-            return {'status': 'ready', 'presentation': 'direct_' + os.getenv('RAG_LLM_PROVIDER', 'groq')}
+            return {'status': 'ready', 'presentation': 'direct_' + os.getenv('RAG_LLM_PROVIDER', 'groq'), 'provider': os.getenv('RAG_LLM_PROVIDER', 'groq')}
         try:
             configured_provider()
         except GenerationError:
@@ -112,7 +112,7 @@ def create_app(retriever=None, generator=None, resolver=None, provider=None):
                 check.close()
         except Exception:
             raise HTTPException(503, 'Qdrant/source import is not ready') from None
-        return {'status': 'ready', 'presentation': 'direct_' + os.getenv('RAG_LLM_PROVIDER', 'groq'), 'models': 'lazy-loaded on first request', 'index': identity, 'tracing': bool(os.getenv('LANGSMITH_API_KEY')) and os.getenv('LANGSMITH_TRACING', 'true').lower() == 'true'}
+        return {'status': 'ready', 'presentation': 'direct_' + os.getenv('RAG_LLM_PROVIDER', 'groq'), 'provider': os.getenv('RAG_LLM_PROVIDER', 'groq'), 'models': 'lazy-loaded on first request', 'index': identity, 'tracing': bool(os.getenv('LANGSMITH_API_KEY')) and os.getenv('LANGSMITH_TRACING', 'true').lower() == 'true'}
 
     @app.post('/session/end')
     def end(request: Request):

@@ -120,14 +120,15 @@ Treat the implementation, tests, and saved artifacts as the source of truth over
 | `frontend/src/lib/verified-ui-contract.ts` | Zod schemas for allowed components and limits, system prompt generator, `inspectUi` parser/validator that extracts visible text and cited source IDs (including hidden tabs). |
 | `frontend/src/lib/verified-ui.tsx` | OpenUI component renderer bound to approved sources, Markdown citation links, copy buttons, step review checkboxes, tabs, and error boundary fallback. |
 | `frontend/src/lib/withholding-copy.ts` | Maps safe non-answer reason codes to specific clarification/withholding messages; falls back to generic status copy when a reason is absent or unknown. |
+| `frontend/src/lib/provider-copy.ts` | Provider-aware display names, privacy notice, and presentation-status label helpers for Groq, TokenHarbor, and unknown/other providers. |
 | `frontend/src/lib/request-origin.ts` | Same-origin check; falls back to the request host when `APP_ORIGIN` is unset so Next's localhost normalization does not break browser requests. |
 | `frontend/src/app/api/ask/route.ts` | Validates request, proxies `/ask` to FastAPI as SSE, forwards cookies and selected headers. |
-| `frontend/src/app/api/status/route.ts` | Proxies upstream `/health/ready` into frontend status. |
+| `frontend/src/app/api/status/route.ts` | Proxies upstream `/health/ready` into frontend status, including `provider` (falls back to a `direct_<provider>` prefix when needed). |
 | `frontend/src/app/api/feedback/route.ts` | Validates origin/size and proxies feedback including cookies. |
 | `frontend/src/app/api/session/end/route.ts` | Proxies session clearing and Set-Cookie headers. |
 | `frontend/src/app/api/ui-spec/route.ts` | Returns the OpenUI system prompt and component schema library. |
 | `frontend/src/app/api/ui-validate/route.ts` | Validates origin, payload size, sources, and OpenUI syntax/content using `inspectUi`; returns 422 for invalid content. |
-| `frontend/tests/genui-contract.test.mjs` | Node contract tests for UI validation, hidden-tab verification, rejected actions/state, prompt content, and origin behavior. |
+| `frontend/tests/genui-contract.test.mjs` | Node contract tests for UI validation, hidden-tab verification, rejected actions/state, prompt content, origin behavior, withholding copy, and provider-aware labels. |
 | `frontend/tests/genui-fixtures.json` | Sample OpenUI procedure/tabs fixtures for manual/browser checks; not imported by the Node contract test. |
 | `frontend/package.json` | Next/React/OpenUI/Zod dependencies and scripts `dev`, `build`, `start`, `lint`, `typecheck`, `test:genui`. |
 | `frontend/next.config.ts` | Next standalone output outside Vercel, allowed local dev origin, Turbopack root/minify settings. |
@@ -187,7 +188,7 @@ Browser workspace
 | Endpoint | Behavior |
 |---|---|
 | `GET /health/live` | Process liveness: `{"status": "ok"}`. |
-| `GET /health/ready` | Validates provider configuration, local retriever assets, and active index identity; returns 503 with a safe reason on failure. With an injected retriever in tests, returns ready directly. |
+| `GET /health/ready` | Validates provider configuration, local retriever assets, and active index identity; returns 503 with a safe reason on failure. Ready responses include `presentation`, `provider`, and (for full checks) index/tracing details. With an injected retriever in tests, returns ready directly. |
 | `POST /ask` | Pydantic request `{question: 1..8000 chars, regenerate: bool=false}`. Returns `text/event-stream`; blank/whitespace question is rejected 422; bad origin 403. |
 | `POST /session/end` | Origin-checked session clear; clears session, answer cache, and feedback snapshot entries, deletes the `techqa_session` cookie. |
 | `POST /feedback` | Strict body `{request_id: UUID, helpful: bool, comment: <=2000 chars}`. Only the owning current session can rate a retained run; returns 404 otherwise. |
@@ -322,7 +323,7 @@ The indexed snapshot is documented as **28,482 articles and 99,697 chunks**. Thi
 - Loads `/api/status` to show API/OpenUI availability. Submits questions to `/api/ask` with `accept: text/event-stream`, a JSON body, and abort support. It parses SSE blocks incrementally (`readEvents`), updates live stages, captures evidence before final, and treats `error`/missing `final` as failure states.
 - On answered results, validates OpenUI through `/api/ui-validate`; only marks it valid when validation succeeds. If invalid or rendering throws, it shows `openUiMessage` and renders the canonical verified Markdown answer instead.
 - Supports regenerate (posts `regenerate: true` for the prior question), stop (aborts request; must not resubmit), new session (`/api/session/end` clears UI state), feedback, pagehide `sendBeacon` session clearing, pageshow restore reset, and source/run-detail panels.
-- Some UI copy/status labels are Groq-specific (for example the sidebar service label and privacy note) even though the backend provider can be TokenHarbor.
+- Provider-aware copy comes from `/api/status` through `provider-copy.ts`: known providers (Groq/TokenHarbor) are named, and unknown providers fall back to "configured model provider". The obsolete `repair` activity label was removed from the workspace.
 
 ### UI validation and rendering
 
@@ -507,7 +508,6 @@ python -m scripts.feedback_cases export --output NEW_DIRECTORY
 - **No repair loop now.** `rag_app/generation.py` (used by the API and evaluation collectors) implements one writer and one verifier. Historical v5 artifacts and the browser `activityLabels` map still mention `repair`; treat that as stale/historical unless code is changed deliberately.
 - **GPU reranker is a candidate, not serving.** All runtime retrieval/reranker policies in `rag_app/retriever.py` are CPU; only benchmark artifacts describe Apple GPU/MPS speedups. Adding MPS requires a serving-path fallback and parity checks.
 - **Exact standalone repeats bypass resolution; dependent follow-ups do not.** `test_exact_repeat_skips_followup_resolver_for_cached_standalone_answer` and `test_dependent_followup_still_resolves_each_turn` pin this behavior. The published exact-repeat artifact predates the fast path and should be refreshed only from a new measured run.
-- **Frontend Groq copy is hardcoded in places.** The backend supports TokenHarbor, but sidebar/privacy/status text assumes Groq. Update UI copy/status mapping if provider-agnostic messaging matters.
 - **Evaluation safety.** Do not silently alter references, cohort membership, judge settings, metric definitions, or flagged scores. Preserve `scope`, `limitations`, states, denominators, and failure counts. Judge cache is keyed on settings/prompt/schema/draw; changing any of those invalidates reuse or changes comparability. `EvaluationBudget` is a standard-route token-value proxy, not billing.
 - **Privacy.** Prompts, evidence, private traces, feedback snapshots, and evaluation cases can contain private support content. Keep them local; LangSmith should use a private project; feedback/exports use restrictive permissions. Do not log raw drafts or provider responses in public metrics.
 - **Adding files.** Because `.gitignore` starts with `/*`, remember to add allowlist exceptions for new tracked files (for example `!/rag_app/new_module.py`) and update its matching folder exceptions if needed.

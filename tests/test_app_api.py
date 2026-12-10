@@ -248,3 +248,12 @@ def test_dependent_followup_still_resolves_each_turn(isolated_root):
     assert third_final['status'] == 'answered'
     assert resolver.calls == ['What about version 2?', 'What about version 2?']
     assert len(search.questions) == len(writer.calls) == 3
+
+
+def test_health_ready_reports_selected_provider(monkeypatch):
+    monkeypatch.setenv('RAG_LLM_PROVIDER', 'tokenharbor')
+    client = TestClient(api.create_app(Search(), Writer()))
+    body = client.get('/health/ready').json()
+    assert body['status'] == 'ready'
+    assert body['presentation'] == 'direct_tokenharbor'
+    assert body['provider'] == 'tokenharbor'

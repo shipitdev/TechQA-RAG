@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import { citationLinks, VerifiedUI } from "@/lib/verified-ui";
 import type { VerifiedSource } from "@/lib/verified-ui-contract";
 import { nonAnswerCopy } from "@/lib/withholding-copy";
+import { providerName, providerPresentationLabel, providerPrivacyNote } from "@/lib/provider-copy";
 
 type Stage = { name: string; message?: string; state: "active" | "complete" };
 type FinalEvent = {
@@ -19,7 +20,7 @@ type FinalEvent = {
   metrics?: Record<string, unknown>;
 };
 type Result = FinalEvent & { question: string; runId: number; genUiValid?: boolean };
-type ServiceStatus = { api: string; presentation_status: string };
+type ServiceStatus = { api: string; presentation_status: string; provider?: string };
 
 type FeedbackState = {
   choice: boolean | null;
@@ -45,22 +46,12 @@ const activityLabels: Record<string, string> = {
   writing_and_verifying: "Preparing a source-backed answer",
   write: "Writing from the selected evidence",
   verify: "Checking claims and citations",
-  repair: "Revising claims that need support",
   validating_presentation: "Preparing and checking the answer layout",
   understanding_followup: "Connecting your follow-up to this session",
 };
 
 function describeStage(stage: Stage) {
   return stage.message || activityLabels[stage.name] || label(stage.name);
-}
-
-function statusLabel(status: string) {
-  if (["direct_groq"].includes(status.toLowerCase())) return "Groq configured · OpenUI";
-  if (["verified_text_fallback", "text_fallback"].includes(status.toLowerCase())) return "Verified text only";
-  if (["ready", "available", "configured"].includes(status.toLowerCase())) return "OpenUI available";
-  if (["missing_key", "needs_key", "not_configured", "disabled", "setup_pending", "api_key_missing", "missing_api_key"].includes(status.toLowerCase())) return "Generated layouts unavailable";
-  if (status === "unknown") return "OpenUI status unknown";
-  return `OpenUI ${label(status).toLowerCase()}`;
 }
 
 function safeUrl(value?: string | null) {
@@ -328,7 +319,7 @@ export default function Workspace() {
         </nav>
         <div className="sidebar-bottom" title={serviceStatus?.api === "ready" ? "Research API connected" : "Research API offline"}>
           <div className={`service-dot ${serviceStatus?.api === "ready" ? "is-ready" : ""}`} />
-          <div><strong>{serviceStatus?.api === "ready" ? "Research API connected" : "Research API offline"}</strong><span>Local retrieval · Groq answers</span></div>
+          <div><strong>{serviceStatus?.api === "ready" ? "Research API connected" : "Research API offline"}</strong><span>Local retrieval · {providerName(serviceStatus?.provider)} answers</span></div>
         </div>
       </aside>
 
@@ -336,8 +327,8 @@ export default function Workspace() {
         <header className="topbar">
           <div className="breadcrumb"><span>Fieldnote</span><span className="crumb-sep">/</span><strong>IBM TechQA</strong></div>
           <div className="topbar-actions">
-            <div className={`genui-status ${["ready", "direct_groq", "available"].includes(serviceStatus?.presentation_status || "") ? "is-ready" : ""}`} title={serviceStatus?.presentation_status === "verified_text_fallback" ? "Generated layout unavailable; verified canonical text remains available." : "Presentation status from the local API"}>
-              <span className="status-dot" />{serviceStatus ? statusLabel(serviceStatus.presentation_status) : "Checking OpenUI"}
+            <div className={`genui-status ${["ready", "available"].includes(serviceStatus?.presentation_status || "") || (serviceStatus?.presentation_status || "").startsWith("direct_") ? "is-ready" : ""}`} title={serviceStatus?.presentation_status === "verified_text_fallback" ? "Generated layout unavailable; verified canonical text remains available." : "Presentation status from the local API"}>
+              <span className="status-dot" />{serviceStatus ? providerPresentationLabel(serviceStatus.presentation_status) : "Checking OpenUI"}
             </div>
             <button type="button" className="new-session-button" disabled={busy} onClick={() => void newSession()}>New session</button>
           </div>
@@ -448,7 +439,7 @@ export default function Workspace() {
               <textarea ref={inputRef} id="question" value={question} onChange={(event) => setQuestion(event.target.value)} onKeyDown={submitOnEnter} placeholder="Ask a question about your documents…" rows={2} maxLength={8000} disabled={busy} />
               <div className="composer-footer"><span><kbd>Enter</kbd> to ask <span className="composer-separator">·</span> <kbd>Shift + Enter</kbd> for a new line</span><button className="send-button" type={busy ? "button" : "submit"} disabled={!busy && !question.trim()} onClick={busy ? stopRequest : undefined} aria-label={busy ? "Stop request" : "Send question"}><span aria-hidden="true">{busy ? "■" : "↑"}</span></button></div>
             </form>
-            <p className="privacy-note">Questions and retrieved evidence are sent to Groq for answer generation. Conversation memory lasts for this session. When LangSmith is enabled, questions, evidence and model outputs are also recorded there.</p>
+            <p className="privacy-note">{providerPrivacyNote(serviceStatus?.provider)}</p>
           </div>
 
           <aside className="sources-panel" id="sources" aria-label="Sources used in the answer">

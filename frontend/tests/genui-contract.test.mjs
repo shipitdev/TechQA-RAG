@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inspectUi, getUiSystemPrompt } from '../src/lib/verified-ui-contract.ts';
 import { nonAnswerCopy } from '../src/lib/withholding-copy.ts';
+import { providerName, providerPresentationLabel, providerPrivacyNote } from '../src/lib/provider-copy.ts';
 
 const sources=[{id:'S1',title:'Configuration guide',text:'Use CqServerConn.properties. Read the file before changing settings.'},{id:'S2',title:'Platform guide',text:'Linux and Windows have documented alternatives.'}];
 const inspect=(program)=>inspectUi(program,sources);
@@ -67,4 +68,15 @@ test('withholding reasons produce specific safe non-answer copy',()=>{
  assert.match(incomplete.body,/every required part/);
  assert.equal(nonAnswerCopy('insufficient_evidence').body,'Try a narrower question or check that the relevant documents are in this knowledge base.');
  assert.equal(nonAnswerCopy('unexpected_status').title,'I couldn’t verify an answer from the available sources.');
+});
+
+test('provider labels and privacy copy follow the configured provider',()=>{
+ assert.equal(providerName('groq'),'Groq');
+ assert.equal(providerName('tokenharbor'),'TokenHarbor');
+ assert.equal(providerName('other'),'configured model provider');
+ assert.match(providerPrivacyNote('tokenharbor'),/sent to TokenHarbor/);
+ assert.match(providerPrivacyNote(),/sent to the configured model provider/);
+ assert.equal(providerPresentationLabel('direct_groq'),'Groq configured · OpenUI');
+ assert.equal(providerPresentationLabel('direct_tokenharbor'),'TokenHarbor configured · OpenUI');
+ assert.equal(providerPresentationLabel('verified_text_fallback'),'Verified text only');
 });
