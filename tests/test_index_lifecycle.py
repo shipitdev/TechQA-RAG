@@ -191,6 +191,35 @@ def test_embedding_failure_leaves_original_untouched(tmp_path):
     assert [c.name for c in manager.client.get_collections().collections] == [
         "original"
     ]
+    assert [p.name for p in manager.root.iterdir() if p.is_dir()] == ["baseline"]
+
+
+def test_prepare_failure_cleans_staged_directory_and_collection(tmp_path):
+    manager, original = seed(tmp_path)
+    def fail_prepare(docid, doc):
+        raise ValueError("parse failed")
+    with pytest.raises(ValueError, match="parse failed"):
+        manager.stage({"a": {"text": "new"}}, [], fail_prepare, lambda _: [1.0] + [0.0] * 767,
+                      {"model": "pinned"})
+    assert manager.active() == original
+    assert [c.name for c in manager.client.get_collections().collections] == ["original"]
+    assert [p.name for p in manager.root.iterdir() if p.is_dir()] == ["baseline"]
+
+
+def test_collection_creation_failure_cleans_staged_directory(tmp_path, monkeypatch):
+    manager, original = seed(tmp_path)
+    def prepare(docid, doc):
+        return {**doc, "document_id": docid}, [{"chunk_id": "new", "document_id": docid,
+                "start": 0, "end": 3, "search_text": "new"}]
+    def fail_collection(*args, **kwargs):
+        raise RuntimeError("qdrant unavailable")
+    monkeypatch.setattr(manager.client, "create_collection", fail_collection)
+    with pytest.raises(RuntimeError, match="qdrant unavailable"):
+        manager.stage({"a": {"text": "new"}}, [], prepare, lambda _: [1.0] + [0.0] * 767,
+                      {"model": "pinned"})
+    assert manager.active() == original
+    assert [c.name for c in manager.client.get_collections().collections] == ["original"]
+    assert [p.name for p in manager.root.iterdir() if p.is_dir()] == ["baseline"]
 
 
 def test_restore_rejects_corrupted_backup_before_upload(tmp_path):
@@ -218,6 +247,17 @@ def test_adopt_rejects_missing_source_and_unsafe_identity(tmp_path):
     with pytest.raises(ValueError, match="identity"):
         manager.adopt(source, "test", "../outside", {})
     assert not (tmp_path / "outside").exists()
+
+
+def test_adopt_validation_failure_removes_partial_build_directory(tmp_path):
+    source_path = tmp_path / "source.sqlite3"
+    with SourceStore(source_path):
+        pass
+    manager = IndexManager(tmp_path / "indexes", QdrantClient(":memory:"))
+    with pytest.raises(Exception):
+        manager.adopt(source_path, "missing_collection", "badbuild", {})
+    assert not (manager.root / "badbuild").exists()
+    assert not (manager.root / "active.json").exists()
 
 
 def test_explicit_activation_recovers_a_lost_pointer(tmp_path):

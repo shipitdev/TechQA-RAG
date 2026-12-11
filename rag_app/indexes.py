@@ -164,19 +164,23 @@ class IndexManager:
                 raise FileNotFoundError(source_path)
             directory = self._directory(build_id)
             directory.mkdir(exist_ok=False)
-            with closing(sqlite3.connect(source_path)) as src, closing(
-                sqlite3.connect(directory / "source.sqlite3")
-            ) as dest:
-                src.backup(dest)
-                counts = {
-                    "documents": dest.execute(
-                        "SELECT count(*) FROM documents"
-                    ).fetchone()[0],
-                    "chunks": dest.execute("SELECT count(*) FROM chunks").fetchone()[0],
-                }
-            value = self._record(build_id, collection, encoder, counts)
-            atomic_json(self.root / "active.json", value)
-            return value
+            try:
+                with closing(sqlite3.connect(source_path)) as src, closing(
+                    sqlite3.connect(directory / "source.sqlite3")
+                ) as dest:
+                    src.backup(dest)
+                    counts = {
+                        "documents": dest.execute(
+                            "SELECT count(*) FROM documents"
+                        ).fetchone()[0],
+                        "chunks": dest.execute("SELECT count(*) FROM chunks").fetchone()[0],
+                    }
+                value = self._record(build_id, collection, encoder, counts)
+                atomic_json(self.root / "active.json", value)
+                return value
+            except Exception:
+                shutil.rmtree(directory, ignore_errors=True)
+                raise
 
     def activate(self, build_id):
         with self.locked():
@@ -225,66 +229,66 @@ class IndexManager:
             build = uuid.uuid4().hex
             directory = self.root / build
             directory.mkdir()
-            source_path = directory / "source.sqlite3"
-            shutil.copyfile(self.source_path(active), source_path)
-            new_chunks = []
-            with SourceStore(source_path) as src, src.db:
-                for docid in deleted | changed.keys():
-                    src.db.execute("DELETE FROM chunks WHERE document_id=?", (docid,))
-                    src.db.execute(
-                        "DELETE FROM documents WHERE document_id=?", (docid,)
-                    )
-                for docid, doc in changed.items():
-                    prepared, chunks = prepare(docid, doc)
-                    if (
-                        prepared.get("document_id") != docid
-                        or not isinstance(prepared.get("text"), str)
-                        or not prepared["text"].strip()
-                        or not chunks
-                    ):
-                        raise ValueError(
-                            "Prepared document is empty or has an invalid identity"
-                        )
-                    prepared["raw_source"] = doc
-                    prepared["_input_sha256"] = hashlib.sha256(
-                        json.dumps(doc, sort_keys=True).encode()
-                    ).hexdigest()
-                    src.db.execute(
-                        "INSERT INTO documents VALUES (?,?)",
-                        (docid, json.dumps(prepared)),
-                    )
-                    for c in chunks:
-                        if (
-                            c.get("document_id") != docid
-                            or not isinstance(c.get("start"), int)
-                            or not isinstance(c.get("end"), int)
-                            or not 0 <= c["start"] < c["end"] <= len(prepared["text"])
-                            or not c.get("search_text")
-                        ):
-                            raise ValueError("Invalid prepared chunk identity/offsets")
-                        src.db.execute(
-                            "INSERT INTO chunks VALUES (?,?,?)",
-                            (c["chunk_id"], docid, json.dumps(c)),
-                        )
-                    new_chunks.extend(chunks)
-                counts = {
-                    "documents": src.db.execute(
-                        "SELECT count(*) FROM documents"
-                    ).fetchone()[0],
-                    "chunks": src.db.execute("SELECT count(*) FROM chunks").fetchone()[
-                        0
-                    ],
-                    "embedded": len(new_chunks),
-                    "reused": 0,
-                }
-            collection = "techqa_" + build
-            self.client.create_collection(
-                collection,
-                vectors_config=models.VectorParams(
-                    size=768, distance=models.Distance.COSINE
-                ),
-            )
             try:
+                source_path = directory / "source.sqlite3"
+                shutil.copyfile(self.source_path(active), source_path)
+                new_chunks = []
+                with SourceStore(source_path) as src, src.db:
+                    for docid in deleted | changed.keys():
+                        src.db.execute("DELETE FROM chunks WHERE document_id=?", (docid,))
+                        src.db.execute(
+                            "DELETE FROM documents WHERE document_id=?", (docid,)
+                        )
+                    for docid, doc in changed.items():
+                        prepared, chunks = prepare(docid, doc)
+                        if (
+                            prepared.get("document_id") != docid
+                            or not isinstance(prepared.get("text"), str)
+                            or not prepared["text"].strip()
+                            or not chunks
+                        ):
+                            raise ValueError(
+                                "Prepared document is empty or has an invalid identity"
+                            )
+                        prepared["raw_source"] = doc
+                        prepared["_input_sha256"] = hashlib.sha256(
+                            json.dumps(doc, sort_keys=True).encode()
+                        ).hexdigest()
+                        src.db.execute(
+                            "INSERT INTO documents VALUES (?,?)",
+                            (docid, json.dumps(prepared)),
+                        )
+                        for c in chunks:
+                            if (
+                                c.get("document_id") != docid
+                                or not isinstance(c.get("start"), int)
+                                or not isinstance(c.get("end"), int)
+                                or not 0 <= c["start"] < c["end"] <= len(prepared["text"])
+                                or not c.get("search_text")
+                            ):
+                                raise ValueError("Invalid prepared chunk identity/offsets")
+                            src.db.execute(
+                                "INSERT INTO chunks VALUES (?,?,?)",
+                                (c["chunk_id"], docid, json.dumps(c)),
+                            )
+                        new_chunks.extend(chunks)
+                    counts = {
+                        "documents": src.db.execute(
+                            "SELECT count(*) FROM documents"
+                        ).fetchone()[0],
+                        "chunks": src.db.execute("SELECT count(*) FROM chunks").fetchone()[
+                            0
+                        ],
+                        "embedded": len(new_chunks),
+                        "reused": 0,
+                    }
+                collection = "techqa_" + build
+                self.client.create_collection(
+                    collection,
+                    vectors_config=models.VectorParams(
+                        size=768, distance=models.Distance.COSINE
+                    ),
+                )
                 for rows in self._rows(active["collection"]):
                     kept = [
                         p
@@ -339,5 +343,10 @@ class IndexManager:
                     build, collection, encoder, counts, active["build_id"]
                 )
             except Exception:
-                self.client.delete_collection(collection)
+                try:
+                    if "collection" in locals():
+                        self.client.delete_collection(collection)
+                except Exception:
+                    pass
+                shutil.rmtree(directory, ignore_errors=True)
                 raise
