@@ -260,6 +260,49 @@ def test_adopt_validation_failure_removes_partial_build_directory(tmp_path):
     assert not (manager.root / "active.json").exists()
 
 
+def test_restore_validation_failure_removes_collection_and_directory(tmp_path, monkeypatch):
+    import contextlib, hashlib
+    from types import SimpleNamespace
+    from scripts.manage_index import restore
+    backup = tmp_path / 'backup'
+    backup.mkdir()
+    (backup / 'source.sqlite3').write_text('restored source')
+    (backup / 'qdrant.snapshot').write_bytes(b'snapshot')
+    (backup / 'backup.json').write_text(json.dumps({
+        'index': {'build_id': 'baseline', 'collection': 'original'},
+        'files': {name: hashlib.sha256((backup / name).read_bytes()).hexdigest()
+                  for name in ('qdrant.snapshot', 'source.sqlite3')},
+    }))
+    class SnapshotsApi:
+        def __init__(self):
+            self.collections = []
+        def recover_from_uploaded_snapshot(self, *, collection_name, **kwargs):
+            self.collections.append(collection_name)
+    class FakeClient:
+        def __init__(self):
+            self.http = SimpleNamespace(snapshots_api=SnapshotsApi())
+            self.deleted = []
+        def delete_collection(self, collection):
+            self.deleted.append(collection)
+    class FakeManager:
+        def __init__(self, root):
+            self.root = root
+            self.root.mkdir()
+            self.client = FakeClient()
+        @contextlib.contextmanager
+        def locked(self):
+            yield
+        def validate(self, manifest):
+            raise ValueError('restore validation failed')
+    manager = FakeManager(tmp_path / 'indexes')
+    with pytest.raises(ValueError, match='restore validation failed'):
+        restore(manager, backup)
+    created = manager.client.http.snapshots_api.collections
+    assert len(created) == 1
+    assert manager.client.deleted == created
+    assert list(manager.root.iterdir()) == []
+
+
 def test_explicit_activation_recovers_a_lost_pointer(tmp_path):
     manager, original = seed(tmp_path)
     (manager.root / "active.json").unlink()
