@@ -43,7 +43,7 @@ Audited Evidence Coverage combines 85 deterministic reference-text matches with 
 | End-to-end latency in an exact-repeat smoke test | 42.5 s | **3.0 s** |
 | Model calls in the same smoke test | 4 | **1** |
 
-The GPU benchmark used warm models and empty per-query caches, preserved Recall@10, and changed one final evidence payload on this cohort. The default local serving setup uses CPU reranking. The end-to-end test compared one fresh request, including provider quota waits, with its cached repeat.
+The GPU benchmark used warm models and empty per-query caches, preserved Recall@10, and changed one final evidence payload on this cohort. The default local serving setup uses CPU reranking. The end-to-end test compared one fresh request, including provider quota waits, with its cached repeat. That historical smoke predates the pre-resolver cache fast path; current tests cover zero-model-call standalone repeats, and the artifact should be refreshed after a new measured run.
 
 ## Architecture
 

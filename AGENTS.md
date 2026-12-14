@@ -1,6 +1,6 @@
 # AGENTS.md - TechQA RAG repository map
 
-This file is the navigation and operating guide for coding agents working in this repository. It was verified against commit `ae9e0f6` on 2026-12-30.
+This file is the navigation and operating guide for coding agents working in this repository. It was originally verified against `ae9e0f6` and refreshed through the 2026-12-04..14 improvement program on 2026-12-30.
 
 The project is a local TechQA retrieval-augmented generation (RAG) service: FastAPI + Qdrant + `google/embeddinggemma-2` + a BGE cross-encoder on the backend, and a Next.js workspace with validated OpenUI presentation on the frontend. The system answers only from retrieved evidence, validates citations in code, verifies answers with a separate model call, and withholds or asks for clarification when support is incomplete.
 
@@ -61,11 +61,7 @@ Treat the implementation, tests, and saved artifacts as the source of truth over
 | `AGENTS.md` | This agent map; the allowlist entry in `.gitignore` is required to track it. |
 | `.env.example` | Documented server-side environment template. See section 10 for additional variables read by code. |
 | `compose.yaml` | Single local Qdrant service (`qdrant/qdrant:v1.16.3`) bound to `127.0.0.1:6333` with a named volume. |
-| `requirements-app.txt` | Serving dependencies: FastAPI, Uvicorn, Qdrant client, sentence-transformers, PyTorch, Transformers, Tokenizers, HTTPX, dotenv, LangSmith. |
-| `requirements-test.txt` | Offline test dependencies, including FastAPI, Qdrant client, Tokenizers, NumPy, RAGAS, OpenAI, Instructor, LangChain community, and LangSmith. |
-| `requirements-ragas.txt` | Separate evaluation environment with RAGAS and the local embedding/runtime dependencies. |
-| `requirements-ingestion.txt` | Docling and HTML parsing dependencies. |
-| `requirements-chunking.txt` | Pinned `tokenizers==0.23.2`. |
+| `requirements-*.txt` | Split dependency sets: app/serving, offline test (+RAGAS), separate RAGAS judging, Docling ingestion, and pinned chunking tokenizer. |
 | `models-embeddings.json` | Pinned model manifests for `gemma2`, `bge_m3`, and `qwen3`, including revisions, file sizes, and LFS hashes. Serving uses the `gemma2` entry. |
 | `pytest.ini` | Pytest discovery root: `testpaths = tests`. |
 | `.gitignore` | Publication allowlist plus runtime ignores. Critical when adding files. |
@@ -138,21 +134,10 @@ Treat the implementation, tests, and saved artifacts as the source of truth over
 
 | Path | Contents |
 |---|---|
-| `tests/test_app_api.py` | API SSE, session/cache isolation, origin/input validation, private fields, error safe messages, index reload, evidence-before-answer ordering. |
-| `tests/test_app_generation.py` | Writer/verifier outcomes, citation checks, schema strictness, provider retry/quota/error behavior, role separation, TokenHarbor transport, resolver/summarizer. |
-| `tests/test_app_retriever.py` | Exact search, offline metadata/evidence behavior, reranker batching/cache policy, caches, index identity, fail-closed activation, trace handoffs. |
-| `tests/test_app_presentation.py` | Presentation approval/fallback, cited-source-only verification, role separation. |
-| `tests/test_app_state.py` | Session expiry/compaction/summarization and answer-cache scope/eviction/byte bounds. |
-| `tests/test_app_storage.py` | Source store round trip and rollback on invalid prepared input. |
-| `tests/test_baseline.py`, `tests/test_retrieval.py`, `tests/test_chunking.py`, `tests/test_context_selection.py` | Grouping/BM25/retrieval metrics, RRF/packing, tokenizer offsets/coverage, metadata/evidence/rerank edge cases. |
-| `tests/test_ingest_html.py`, `tests/test_embeddings.py`, `tests/test_embeddings_structured.py` | HTML conversion/chunking, model input formatting, resumable encoder cache, rank ties, structured coverage status. |
-| `tests/test_eval_suite.py` | Deterministic report redaction, citation/outcome checks, cohort/judge guards, claim coverage, path traversal rejection. |
-| `tests/test_eval_review.py` | Human scorecard template/overwrite protection, status/value validation, clear/unreviewed denominator handling, membership/duplicate rejection, and private-text redaction. |
-| `tests/test_check_benchmarks.py` | Published benchmark summary passes; inconsistent outcome sums, denominators, coverage, latency, and review counts are rejected. |
-| `tests/test_ragas_eval.py` | Training-only selection, metric input boundaries, request budget/retries, skipped/error/undefined states, judge cache draws, controlled RAGAS aggregation, collectors, budget ledger, metric trace verbosity. |
-| `tests/test_index_lifecycle.py`, `tests/test_import_qdrant.py`, `tests/test_observability.py` | Index adoption/staging/reuse/rollback/failure validation, restore cleanup, and orphan cleanup; cache path validation; retention and opt-in private traces. |
-| `tests/test_feedback.py`, `tests/test_tracing.py`, `tests/test_langsmith_export.py` | Session-bound private feedback, stable cloud sync, reviewer approval/export, trace nesting/failure isolation/token usage, replay import behavior. |
-| `tests/test_v1_acceptance.py` | End-to-end controlled search/verify/cache/follow-up/regenerate/clear flow and bounded admission with private drafts. |
+| `tests/test_app_*.py` | API/SSE, session/answer cache, withholding reasons, provider health; writer/verifier/citation/provider transports; retrieval, reranker batching, trace handoffs; presentation; state; storage. |
+| `tests/test_baseline.py`, `test_retrieval.py`, `test_chunking.py`, `test_context_selection.py`, `test_ingest_html.py`, `test_embeddings*.py` | Grouping/BM25/retrieval metrics, RRF/packing, chunking/HTML conversion, model inputs/encoder cache, metadata/evidence edge cases. |
+| `tests/test_eval_suite.py`, `test_eval_review.py`, `test_check_benchmarks.py`, `test_ragas_eval.py` | Deterministic reports/comparison, human scorecard validation/redaction, benchmark consistency, RAGAS states/budgets/judge cache/collectors. |
+| `tests/test_index_lifecycle.py`, `test_import_qdrant.py`, `test_observability.py`, `test_feedback.py`, `test_tracing.py`, `test_langsmith_export.py`, `test_v1_acceptance.py` | Lifecycle/rollback/orphan cleanup, import path, retention, feedback/traces/export, and controlled end-to-end cache/follow-up/admission flows. |
 | `evaluations/fixtures/offline_demo.json` | Synthetic two-case fixture for the zero-call deterministic CLI; explicitly not TechQA quality evidence. |
 | `evaluations/overview.svg` | Conceptual evaluation-layer diagram (shipped/opt-in/partial); prose can lag newer results. |
 | `evaluations/results/techqa_benchmarks.json` | Current benchmark summary: owner-reported quality table, V8 held-out retrieval, V8 24-case answer sample, latency comparison, exact-repeat smoke test. |
@@ -340,7 +325,7 @@ The indexed snapshot is documented as **28,482 articles and 99,697 chunks**. Thi
 | `/api/ask` | Origin check, content-length <= 64 KB, JSON validation, question <= 8,000 chars, boolean regenerate, proxies to `RAG_API_URL` or `http://127.0.0.1:8000/ask`, forwards upstream cookies/SSE headers. |
 | `/api/ui-validate` | Origin check, body <= 128 KB, OpenUI <= 64,000 chars, max 32 sources, validates source shapes, calls `inspectUi`; 422 when invalid. |
 | `/api/ui-spec` | Returns `{system_prompt, library_spec}` with no-store caching. |
-| `/api/status` | Calls upstream `/health/ready`; returns `{api: ready|unavailable, presentation_status}`. |
+| `/api/status` | Calls upstream `/health/ready`; returns `{api: ready|unavailable, presentation_status, provider}`. |
 | `/api/feedback` | Origin/size validation, forwards JSON and cookies to upstream `/feedback`, 10-second timeout. |
 | `/api/session/end` | Origin check, forwards cookies to upstream `/session/end`, preserves Set-Cookie. |
 
@@ -439,13 +424,13 @@ npm audit --audit-level=high
 npm run build
 ```
 
-CI (`.github/workflows/ci.yml`) runs two jobs with `RAGAS_DO_NOT_TRACK=true`, `LANGSMITH_TRACING=false`, `HF_HUB_OFFLINE=1`, and empty Groq keys in the Python job: Python 3.13 install/test + free evaluation fixture report + benchmark-summary consistency check; Node 22 `npm ci`, high-severity audit gate, frontend contract test, typecheck, lint, and build. The suite is designed for clean checkouts with no data, weights, keys, or Qdrant server.
+CI (`.github/workflows/ci.yml`) runs two jobs with `RAGAS_DO_NOT_TRACK=true`, `LANGSMITH_TRACING=false`, `HF_HUB_OFFLINE=1`, and empty Groq keys in the Python job: Python 3.13 dependency check, dataset audit self-check, tests, free evaluation fixture report, and benchmark-summary consistency check; Node 22 `npm ci`, high-severity audit gate, frontend contract test, typecheck, lint, and build. The suite is designed for clean checkouts with no data, weights, keys, or Qdrant server.
 
 Test conventions: fake search/writer/generator objects, in-memory Qdrant (`QdrantClient(':memory:')`), temporary paths and SQLite, monkeypatched provider seams, and `tests/conftest.py` autouse tracing disable. RAGAS tests use `pytest.importorskip('ragas')` and controlled judges/embeddings when checking real aggregation. Do not add network-dependent tests to the offline suite.
 
 ### Current clean-checkout verification
 
-- At the time of writing, the clean worktree (`.venv-test`, Python 3.13.7) passed `162 passed, 3 subtests passed`, and the frontend passed 8 contract tests, typecheck, lint, high-severity audit gate, and production build. These counts can lag changes; rerun the commands rather than trusting old counts.
+- The clean worktree (`.venv-test`, Python 3.13.7) passed `197 passed, 3 subtests passed`, and the frontend passed 10 contract tests, typecheck, lint, high-severity audit gate, and production build. These counts can lag changes; rerun the commands rather than trusting old counts.
 - The offline synthetic evaluation fixture report and self-comparison also complete with zero model calls (`answer_coverage=0.5`, one answered/one withheld in the synthetic fixture).
 
 ## 10. Configuration and common commands
@@ -505,7 +490,7 @@ python -m scripts.feedback_cases export --output NEW_DIRECTORY
 - **Clean checkout is not live-ready.** Data, model weights, `.env`, Qdrant state, and private reports are intentionally absent. `import_qdrant --dry-run`, live readiness, and generation require restored artifacts and keys; do not fake a live run in tests or claim one from unit checks.
 - **Benchmark claims have different provenance.** README's 133-question RAGAS table is owner-reported; in-repo audits are smaller, have flagged/skipped cases, and use changing judge/model configurations. Never compare raw scores across different cohorts, judge settings, or denominators without checking `cohort_id` and `judge_comparison_id`.
 - **Released-answer metrics are conditional.** RAGAS answer metrics skip withheld/clarified cases; citation-contract rate has only released answers in its denominator. Global refusal accuracy lacks independently reviewed negative cases.
-- **No repair loop now.** `rag_app/generation.py` (used by the API and evaluation collectors) implements one writer and one verifier. Historical v5 artifacts and the browser `activityLabels` map still mention `repair`; treat that as stale/historical unless code is changed deliberately.
+- **No repair loop now.** `rag_app/generation.py` implements one writer and one verifier. Historical v5 artifacts may mention `repair`; current runtime and browser activity labels do not.
 - **GPU reranker is a candidate, not serving.** All runtime retrieval/reranker policies in `rag_app/retriever.py` are CPU; only benchmark artifacts describe Apple GPU/MPS speedups. Adding MPS requires a serving-path fallback and parity checks.
 - **Exact standalone repeats bypass resolution; dependent follow-ups do not.** `test_exact_repeat_skips_followup_resolver_for_cached_standalone_answer` and `test_dependent_followup_still_resolves_each_turn` pin this behavior. The published exact-repeat artifact predates the fast path and should be refreshed only from a new measured run.
 - **Evaluation safety.** Do not silently alter references, cohort membership, judge settings, metric definitions, or flagged scores. Preserve `scope`, `limitations`, states, denominators, and failure counts. Judge cache is keyed on settings/prompt/schema/draw; changing any of those invalidates reuse or changes comparability. `EvaluationBudget` is a standard-route token-value proxy, not billing.
@@ -515,11 +500,8 @@ python -m scripts.feedback_cases export --output NEW_DIRECTORY
 
 ## 12. Verification record
 
-Verification performed for this file on commit `ae9e0f6` (2026-12-30):
+Verification performed on 2026-12-30 after the improvement program:
 
-- Read all tracked root configs, CI, README, model manifests, requirements, and compose file.
-- Read every module in `rag_app/`, every executable script in `scripts/`, every source/config/test file in `frontend/`, and all 22 Python test modules plus `conftest.py`; parsed and inspected every tracked evaluation fixture/result artifact, including its structure, scope, settings, metrics, denominators, limitations, and provenance where present.
-- Ran `.venv-test/bin/python -m pytest -q` with offline environment flags: **162 passed, 3 subtests passed**.
-- Ran frontend `npm run test:genui`, `npm run typecheck`, `npm run lint`, `npm audit --audit-level=high`, and `npm run build`: all passed (npm reported moderate advisories only).
-- Ran the documented synthetic `eval_suite report` and `compare`: both completed with zero model calls.
-- At verification time, `git status` showed only this new guide and the one-line `.gitignore` allowlist entry; no source or test files were changed.
+- Inspected all tracked source, config, test, and evaluation files.
+- `pytest` passed **197 tests + 3 subtests**; frontend passed **10 contract tests**, typecheck, lint, high audit gate, and build.
+- Synthetic `eval_suite report`/`compare`, benchmark validator, dataset audit self-check, and review CLI checks passed with zero model calls.
