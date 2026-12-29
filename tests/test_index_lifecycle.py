@@ -191,6 +191,35 @@ def test_embedding_failure_leaves_original_untouched(tmp_path):
     assert [c.name for c in manager.client.get_collections().collections] == [
         "original"
     ]
+    assert [p.name for p in manager.root.iterdir() if p.is_dir()] == ["baseline"]
+
+
+def test_prepare_failure_cleans_staged_directory_and_collection(tmp_path):
+    manager, original = seed(tmp_path)
+    def fail_prepare(docid, doc):
+        raise ValueError("parse failed")
+    with pytest.raises(ValueError, match="parse failed"):
+        manager.stage({"a": {"text": "new"}}, [], fail_prepare, lambda _: [1.0] + [0.0] * 767,
+                      {"model": "pinned"})
+    assert manager.active() == original
+    assert [c.name for c in manager.client.get_collections().collections] == ["original"]
+    assert [p.name for p in manager.root.iterdir() if p.is_dir()] == ["baseline"]
+
+
+def test_collection_creation_failure_cleans_staged_directory(tmp_path, monkeypatch):
+    manager, original = seed(tmp_path)
+    def prepare(docid, doc):
+        return {**doc, "document_id": docid}, [{"chunk_id": "new", "document_id": docid,
+                "start": 0, "end": 3, "search_text": "new"}]
+    def fail_collection(*args, **kwargs):
+        raise RuntimeError("qdrant unavailable")
+    monkeypatch.setattr(manager.client, "create_collection", fail_collection)
+    with pytest.raises(RuntimeError, match="qdrant unavailable"):
+        manager.stage({"a": {"text": "new"}}, [], prepare, lambda _: [1.0] + [0.0] * 767,
+                      {"model": "pinned"})
+    assert manager.active() == original
+    assert [c.name for c in manager.client.get_collections().collections] == ["original"]
+    assert [p.name for p in manager.root.iterdir() if p.is_dir()] == ["baseline"]
 
 
 def test_restore_rejects_corrupted_backup_before_upload(tmp_path):
@@ -218,6 +247,60 @@ def test_adopt_rejects_missing_source_and_unsafe_identity(tmp_path):
     with pytest.raises(ValueError, match="identity"):
         manager.adopt(source, "test", "../outside", {})
     assert not (tmp_path / "outside").exists()
+
+
+def test_adopt_validation_failure_removes_partial_build_directory(tmp_path):
+    source_path = tmp_path / "source.sqlite3"
+    with SourceStore(source_path):
+        pass
+    manager = IndexManager(tmp_path / "indexes", QdrantClient(":memory:"))
+    with pytest.raises(Exception):
+        manager.adopt(source_path, "missing_collection", "badbuild", {})
+    assert not (manager.root / "badbuild").exists()
+    assert not (manager.root / "active.json").exists()
+
+
+def test_restore_validation_failure_removes_collection_and_directory(tmp_path, monkeypatch):
+    import contextlib, hashlib
+    from types import SimpleNamespace
+    from scripts.manage_index import restore
+    backup = tmp_path / 'backup'
+    backup.mkdir()
+    (backup / 'source.sqlite3').write_text('restored source')
+    (backup / 'qdrant.snapshot').write_bytes(b'snapshot')
+    (backup / 'backup.json').write_text(json.dumps({
+        'index': {'build_id': 'baseline', 'collection': 'original'},
+        'files': {name: hashlib.sha256((backup / name).read_bytes()).hexdigest()
+                  for name in ('qdrant.snapshot', 'source.sqlite3')},
+    }))
+    class SnapshotsApi:
+        def __init__(self):
+            self.collections = []
+        def recover_from_uploaded_snapshot(self, *, collection_name, **kwargs):
+            self.collections.append(collection_name)
+    class FakeClient:
+        def __init__(self):
+            self.http = SimpleNamespace(snapshots_api=SnapshotsApi())
+            self.deleted = []
+        def delete_collection(self, collection):
+            self.deleted.append(collection)
+    class FakeManager:
+        def __init__(self, root):
+            self.root = root
+            self.root.mkdir()
+            self.client = FakeClient()
+        @contextlib.contextmanager
+        def locked(self):
+            yield
+        def validate(self, manifest):
+            raise ValueError('restore validation failed')
+    manager = FakeManager(tmp_path / 'indexes')
+    with pytest.raises(ValueError, match='restore validation failed'):
+        restore(manager, backup)
+    created = manager.client.http.snapshots_api.collections
+    assert len(created) == 1
+    assert manager.client.deleted == created
+    assert list(manager.root.iterdir()) == []
 
 
 def test_explicit_activation_recovers_a_lost_pointer(tmp_path):

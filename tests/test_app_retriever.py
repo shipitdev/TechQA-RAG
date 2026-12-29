@@ -181,3 +181,81 @@ def test_missing_managed_activation_does_not_serve_legacy_data(tmp_path,monkeypa
     (version/'manifest.json').write_text('{}')
     with pytest.raises(ValueError,match='activation is missing'):
         Retriever()
+
+
+def _retriever(tmp_path, **kwargs):
+    return Retriever(source_store=Source(), qdrant_client=FakeQdrant(),
+                     embed_query=lambda _: [1.] + [0.] * 767,
+                     score_pairs=lambda pairs: [], tokenizer=FakeTokenizer(),
+                     cache_path=tmp_path / 'cache.sqlite', **kwargs)
+
+
+def test_reranker_batch_order_is_stable_by_length():
+    from rag_app.retriever import _reranker_batch_order
+    assert _reranker_batch_order([3, 1, 4, 2, 5], True) == [1, 3, 0, 2, 4]
+    assert _reranker_batch_order([3, 1, 4, 2, 5], False) == [0, 1, 2, 3, 4]
+
+
+def test_reranker_environment_controls_batch_policy(tmp_path, monkeypatch):
+    retriever = _retriever(tmp_path)
+    try:
+        assert retriever.reranker_batch_size == 8
+        assert retriever.reranker_sort_by_length is True
+        policy = retriever._reranker_policy()
+        assert policy['batch_size'] == 8 and policy['length_sorted'] is True
+    finally:
+        retriever.close()
+    monkeypatch.setenv('RAG_RERANKER_BATCH_SIZE', '4')
+    monkeypatch.setenv('RAG_RERANKER_SORT_BY_LENGTH', '0')
+    retriever = _retriever(tmp_path / 'second')
+    try:
+        assert retriever.reranker_batch_size == 4
+        assert retriever.reranker_sort_by_length is False
+        policy = retriever._reranker_policy()
+        assert policy['batch_size'] == 4 and policy['length_sorted'] is False
+    finally:
+        retriever.close()
+    monkeypatch.setenv('RAG_RERANKER_BATCH_SIZE', '0')
+    with pytest.raises(ValueError, match='positive integer'):
+        _retriever(tmp_path / 'third')
+    monkeypatch.setenv('RAG_RERANKER_BATCH_SIZE', '8')
+    monkeypatch.setenv('RAG_RERANKER_SORT_BY_LENGTH', 'sometimes')
+    with pytest.raises(ValueError, match='boolean value'):
+        _retriever(tmp_path / 'fourth')
+
+
+def test_length_sorted_reranker_batches_map_scores_to_original_pairs(tmp_path, monkeypatch):
+    import contextlib, sys
+    class LengthTokenizer:
+        def __init__(self):
+            self.batches = []
+        def __call__(self, queries, passages, **kwargs):
+            if kwargs.get('return_tensors') == 'pt':
+                ids = [int(passage.split(':')[0]) for passage in passages]
+                self.batches.append(ids)
+                return {'ids': ids}
+            return {'input_ids': [[0] * int(passage.split(':')[1]) for passage in passages]}
+    class Logits:
+        def __init__(self, values):
+            self.values = values
+        def squeeze(self, dim):
+            return self
+        def tolist(self):
+            return self.values
+    class Model:
+        def __call__(self, ids):
+            return SimpleNamespace(logits=Logits([float(i + 1) for i in ids]))
+    monkeypatch.setitem(sys.modules, 'torch', SimpleNamespace(inference_mode=contextlib.nullcontext))
+    retriever = Retriever(source_store=Source(), qdrant_client=FakeQdrant(),
+                          embed_query=lambda _: [1.] + [0.] * 767,
+                          tokenizer=FakeTokenizer(), cache_path=tmp_path / 'score.sqlite')
+    try:
+        retriever.reranker_batch_size = 2
+        retriever.reranker_sort_by_length = True
+        retriever.ce_tokenizer = LengthTokenizer()
+        retriever.ce_model = Model()
+        pairs = [('question', f'{i}:{length}') for i, length in enumerate([3, 1, 4, 2, 5])]
+        assert retriever._score(pairs) == [1.0, 2.0, 3.0, 4.0, 5.0]
+        assert retriever.ce_tokenizer.batches == [[1, 3], [0, 2], [4]]
+    finally:
+        retriever.close()

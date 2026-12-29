@@ -139,25 +139,33 @@ def restore(manager, backup_dir):
     with manager.locked():
         manifest = dict(saved["index"])
         directory = manager.root / ("restore_" + uuid.uuid4().hex)
-        directory.mkdir()
-        shutil.copyfile(backup_dir / "source.sqlite3", directory / "source.sqlite3")
         collection = "techqa_restore_" + uuid.uuid4().hex
-        with (backup_dir / "qdrant.snapshot").open("rb") as stream:
-            manager.client.http.snapshots_api.recover_from_uploaded_snapshot(
-                collection_name=collection,
-                wait=True,
-                priority=models.SnapshotPriority.SNAPSHOT,
-                checksum=saved["files"]["qdrant.snapshot"],
-                snapshot=stream,
+        directory.mkdir()
+        try:
+            shutil.copyfile(backup_dir / "source.sqlite3", directory / "source.sqlite3")
+            with (backup_dir / "qdrant.snapshot").open("rb") as stream:
+                manager.client.http.snapshots_api.recover_from_uploaded_snapshot(
+                    collection_name=collection,
+                    wait=True,
+                    priority=models.SnapshotPriority.SNAPSHOT,
+                    checksum=saved["files"]["qdrant.snapshot"],
+                    snapshot=stream,
+                )
+            # Keep the original build ID, because every restored point carries that identity.
+            manifest.update(
+                collection=collection,
+                source=str((directory / "source.sqlite3").relative_to(manager.root)),
             )
-        # Keep the original build ID, because every restored point carries that identity.
-        manifest.update(
-            collection=collection,
-            source=str((directory / "source.sqlite3").relative_to(manager.root)),
-        )
-        manager.validate(manifest)
-        atomic_json(directory / "manifest.json", manifest)
-        return {"restore_id": directory.name, "index": manifest}
+            manager.validate(manifest)
+            atomic_json(directory / "manifest.json", manifest)
+            return {"restore_id": directory.name, "index": manifest}
+        except Exception:
+            try:
+                manager.client.delete_collection(collection)
+            except Exception:
+                pass
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
 
 
 def main(argv=None):

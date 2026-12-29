@@ -5,6 +5,7 @@
 /.github/*
 !/.github/workflows/ci.yml
 !/.gitignore
+!/AGENTS.md
 !/README.md
 !/compose.yaml
 !/frontend/
@@ -26,6 +27,8 @@
 !/frontend/src/components/workspace.tsx
 !/frontend/src/lib/verified-ui-contract.ts
 !/frontend/src/lib/verified-ui.tsx
+!/frontend/src/lib/withholding-copy.ts
+!/frontend/src/lib/provider-copy.ts
 !/frontend/tests/genui-contract.test.mjs
 !/frontend/tests/genui-fixtures.json
 !/frontend/tsconfig.json
@@ -75,7 +78,11 @@
 !/tests/test_ragas_eval.py
 !/tests/test_retrieval.py
 !/scripts/eval_suite.py
+!/scripts/eval_review.py
 !/tests/test_eval_suite.py
+!/tests/test_eval_review.py
+!/scripts/check_benchmarks.py
+!/tests/test_check_benchmarks.py
 !/evaluations/
 /evaluations/*
 !/evaluations/overview.svg

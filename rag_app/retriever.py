@@ -38,10 +38,42 @@ def _versions(names):
     return {name: importlib.metadata.version(name) for name in names}
 
 
+def _env_positive_int(name, default):
+    raw = os.getenv(name, str(default))
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f'{name} must be a positive integer') from None
+    if value < 1:
+        raise ValueError(f'{name} must be a positive integer')
+    return value
+
+
+def _env_bool(name, default):
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {'1', 'true', 'yes', 'on'}:
+        return True
+    if normalized in {'0', 'false', 'no', 'off'}:
+        return False
+    raise ValueError(f'{name} must be a boolean value')
+
+
+def _reranker_batch_order(lengths, sort_by_length):
+    order = list(range(len(lengths)))
+    if sort_by_length:
+        order.sort(key=lambda i: (lengths[i], i))
+    return order
+
+
 class Retriever:
     def __init__(self, source_store=None, qdrant_client=None, *, embed_query=None, score_pairs=None,
                  tokenizer=None, cache_path=None, index_manifest=None, index_root=None):
         self.index_root = Path(index_root or ROOT / "data/indexes")
+        self.reranker_batch_size = _env_positive_int('RAG_RERANKER_BATCH_SIZE', 8)
+        self.reranker_sort_by_length = _env_bool('RAG_RERANKER_SORT_BY_LENGTH', True)
         active_path = self.index_root / "active.json"
         self.index_manifest = index_manifest
         if self.index_manifest is None and source_store is None:
@@ -215,7 +247,8 @@ class Retriever:
         return {"model": "BAAI/bge-reranker-base", "revision": RERANKER_REVISION,
                 "assets": assets if self.score_pairs is not None else self._reranker_assets,
                 "device": "cpu", "dtype": "float32", "max_length": 512,
-                "truncation": "longest_first", "batch_size": 16,
+                "truncation": "longest_first", "batch_size": self.reranker_batch_size,
+                "length_sorted": self.reranker_sort_by_length,
                 "software": _versions(["torch", "transformers", "tokenizers"])}
 
     def _score(self, pairs):
@@ -231,13 +264,28 @@ class Retriever:
                 str(RERANKER_DIR), local_files_only=True, trust_remote_code=False,
                 dtype=torch.float32).cpu().eval()
         import torch
-        values = []
+        if not pairs:
+            return []
+        order = list(range(len(pairs)))
+        if self.reranker_sort_by_length and len(pairs) > 1:
+            lengths = [len(ids) for ids in self.ce_tokenizer(
+                [q for q, _ in pairs], [p for _, p in pairs], padding=False,
+                truncation="longest_first", max_length=512)['input_ids']]
+            order = _reranker_batch_order(lengths, True)
+        values = [0.0] * len(pairs)
         with torch.inference_mode():
-            for start in range(0, len(pairs), 16):
-                batch = pairs[start:start + 16]
+            for start in range(0, len(pairs), self.reranker_batch_size):
+                indices = order[start:start + self.reranker_batch_size]
+                batch = [pairs[index] for index in indices]
                 encoded = self.ce_tokenizer([q for q, _ in batch], [p for _, p in batch],
                     padding=True, truncation="longest_first", max_length=512, return_tensors="pt")
-                values.extend(self.ce_model(**encoded).logits.squeeze(-1).tolist())
+                batch_scores = self.ce_model(**encoded).logits.squeeze(-1).tolist()
+                if isinstance(batch_scores, (int, float)):
+                    batch_scores = [batch_scores]
+                if len(batch_scores) != len(indices):
+                    raise ValueError('BGE reranker returned an unexpected batch score count')
+                for index, value in zip(indices, batch_scores):
+                    values[index] = float(value)
         return values
 
     def _rerank_scores(self, question, chunks, docs, candidate_ids, metrics):

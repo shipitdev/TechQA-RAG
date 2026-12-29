@@ -43,7 +43,7 @@ Audited Evidence Coverage combines 85 deterministic reference-text matches with 
 | End-to-end latency in an exact-repeat smoke test | 42.5 s | **3.0 s** |
 | Model calls in the same smoke test | 4 | **1** |
 
-The GPU benchmark used warm models and empty per-query caches, preserved Recall@10, and changed one final evidence payload on this cohort. The default local serving setup uses CPU reranking. The end-to-end test compared one fresh request, including provider quota waits, with its cached repeat.
+The GPU benchmark used warm models and empty per-query caches, preserved Recall@10, and changed one final evidence payload on this cohort. The default local serving setup uses CPU reranking. The end-to-end test compared one fresh request, including provider quota waits, with its cached repeat. That historical smoke predates the pre-resolver cache fast path; current tests cover zero-model-call standalone repeats, and the artifact should be refreshed after a new measured run.
 
 ## Architecture
 
@@ -53,9 +53,9 @@ Question → exact answer cache → dense search → BGE reranking → reciproca
          → evidence selection → writer → citation check → verifier → workspace
 ```
 
-- **Ingestion and retrieval.** The parser preserves article headings, tables, product metadata, and source coordinates where available. Exact Qdrant search and BGE reranking are fused before a bounded context is selected. BM25 and hybrid retrieval are available in offline benchmarks.
-- **Answering and UI.** The writer cites excerpt IDs. Python validates the citation contract, then a separate verifier checks support, applicability, and completeness. The workspace streams progress and evidence, then renders the approved answer with optional validated OpenUI components.
-- **Caching and memory.** Query vectors and reranker scores are stored locally. Exact answers are cached with session and version context. Users can regenerate to bypass the answer cache, and follow-up rewriting uses the current session.
+- **Ingestion and retrieval.** The parser preserves article headings, tables, product metadata, and source coordinates where available. Exact Qdrant search and BGE reranking are fused before a bounded context is selected. Reranker batches are length-sorted by default (batch size 8, configurable) to reduce padding, and the batching policy is part of the reranker cache identity. BM25 and hybrid retrieval are available in offline benchmarks.
+- **Answering and UI.** The writer cites excerpt IDs. Python validates the citation contract, then a separate verifier checks support, applicability, and completeness. Non-answer responses carry a safe reason code that drives specific clarification and withholding messages in the workspace. Provider labels and privacy copy follow the configured Groq or TokenHarbor provider. The workspace streams progress and evidence, then renders the approved answer with optional validated OpenUI components.
+- **Caching and memory.** Query vectors and reranker scores are stored locally. Exact answers are cached with session and version context. An exact standalone repeat is served from cache before follow-up resolution, so the cached path makes zero model calls; dependent follow-ups still resolve against the current session. Users can regenerate to bypass the answer cache.
 - **Versioned index.** Document updates are staged separately and reuse unchanged vectors. Activation switches the serving index. A previous build can be reactivated for rollback.
 
 ## Evaluation suite
@@ -82,7 +82,10 @@ python -m scripts.eval_suite report \
 python -m scripts.eval_suite compare \
   --baseline /tmp/eval-demo.json --candidate /tmp/eval-demo.json \
   --output /tmp/eval-diff.json
+python -m scripts.check_benchmarks
 ```
+
+The last command verifies outcome totals, citation-contract counts, evidence-coverage arithmetic, latency fields, and review denominators in the published benchmark summary. CI runs the same offline check.
 
 For a saved real run, pass matching case and judge artifacts to the suite. To score cases with RAGAS, install its separate environment and select the metrics explicitly.
 
@@ -95,6 +98,20 @@ uv pip install --python .venv-ragas/bin/python -r requirements-ragas.txt
 ```
 
 The request cap includes retries. `--max-requests 0` reuses cached judgments. Failed, skipped, and budget-exhausted cases are tracked separately. See [the RAGAS runner](scripts/eval_ragas.py) and [the evaluation CLI](scripts/eval_suite.py) for collection and comparison options.
+
+### Close out human review
+
+Human review remains a separate judgment from deterministic checks. Generate a blank scorecard for a saved case set, score correctness, completeness, citation support, and withholding, then validate the scorecard against the case manifest and aggregate it without copying private question, answer, reference, or note text.
+
+```bash
+python -m scripts.eval_review template \
+  --cases data/ragas/review --output data/app/reviews/review.csv
+python -m scripts.eval_review summarize \
+  --cases data/ragas/review --scores data/app/reviews/review.csv \
+  --output data/app/reviews/summary.json
+```
+
+Allowed answer values are `Pass`, `Fail`, and `Unclear`; withholding values are `Justified`, `Unjustified`, `Unclear`, or `Not applicable` where appropriate. Unclear and unreviewed judgments are excluded from rate denominators and reported separately. The scorecard preserves notes locally; the aggregate summary contains only case IDs, statuses, safe score fields, counts, and denominators.
 
 ### Inspect runs in LangSmith
 
