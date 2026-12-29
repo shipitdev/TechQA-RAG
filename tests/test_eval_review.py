@@ -139,6 +139,7 @@ def test_blank_and_partial_reviews_are_reported_not_zeroes():
     assert report['answer_quality']['all_three']['pass_rate'] is None
     assert report['withholding_quality']['unreviewed'] == 1
     assert report['withholding_quality']['justified_rate'] is None
+    assert report['withholding_quality']['by_status']['insufficient_evidence']['unreviewed'] == 1
     assert report['unreviewed_case_ids'] == ['A', 'C']
 
 
