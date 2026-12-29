@@ -173,7 +173,7 @@ def summarize_review(cases, rows, *, scorecard_sha256=None):
     )
     for status in NON_ANSWER_STATUSES:
         subset = [values for case, values in withheld_rows if case['status'] == status]
-        counts = Counter(values['withholding'] for values in subset)
+        counts = Counter(values['withholding'] for values in subset if values['withholding'])
         withholding_summary['by_status'][status] = {
             'total': len(subset), 'justified': counts['Justified'], 'unjustified': counts['Unjustified'],
             'unclear': counts['Unclear'], 'unreviewed': len(subset) - sum(counts.values()),
