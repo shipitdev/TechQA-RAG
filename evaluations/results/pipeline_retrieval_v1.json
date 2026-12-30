@@ -1,0 +1,652 @@
+{
+  "schema": "pipeline_retrieval_comparison_v1",
+  "description": "Provider-free live retrieval evaluation on the frozen TechQA development holdout and a same-cohort CPU-vs-Apple-MPS gate.",
+  "recorded_at": "2026-12-30T07:33:10.385448+00:00",
+  "code": {
+    "commit": "c8d1284212fb6fedf5244400ae01da3ebd9adac8",
+    "branch": "codex/pipeline-evaluation-lifecycle",
+    "dirty": false
+  },
+  "protocol": "techqa_dev_holdout_retrieval_v1",
+  "publication_note": "Local filesystem paths are omitted. Metrics, hashes, denominators, and gate results are unchanged from the run outputs.",
+  "commands": {
+    "cpu": "RAG_RERANKER_DEVICE=cpu .venv-ingest/bin/python -m scripts.eval_pipeline run --output reports/pipeline_eval/20261230_active_cpu",
+    "mps": "RAG_RERANKER_DEVICE=auto .venv-ingest/bin/python -m scripts.eval_pipeline run --output reports/pipeline_eval/20261230_active_mps",
+    "gate": ".venv-ingest/bin/python -m scripts.eval_pipeline gate --baseline reports/pipeline_eval/20261230_active_cpu/retrieval_summary.json --candidate reports/pipeline_eval/20261230_active_mps/retrieval_summary.json --output reports/pipeline_eval/20261230_mps_vs_cpu_gate.json"
+  },
+  "cohort": {
+    "cohort_id": "d72d35a8cb55bcabfabcb7d499e5596612adf1dd37b31e24204aef695e542717",
+    "dataset": {
+      "split_sha256": "9b3c6d289f9570e6d7230dec90b15c769b0fc56ceb609bb2c3f44dc73a9f977a",
+      "input_sha256": {
+        "dev_Q_A.json": "df62a05619b07b386159bcbaaf3e0e50be93eaf983aea8a5f8ed1513a3c2ec6f",
+        "training_dev_technotes.json": "69261b5f4436d70379fd7172a8d97062c93f5d433c386d196937d198c66bf75a"
+      },
+      "question_ids_sha256": "1811efedaafe10ff3ce250a32c8bce5672d12e6085c1d099d241d1ef5a563354",
+      "question_count": 259,
+      "annotated_answer_cases": 113,
+      "without_annotated_answer": 146
+    },
+    "index": {
+      "build": "5b693da94a904d8dfa0858ee8961be1cdf39e26799261663ef9750e77e5a1dc2",
+      "collection": "techqa_html_v1_gemma2",
+      "source_sha256": "2e1f76fd28d8295cc7a5abb2d6d79de79b0247a5fad0174ff6cf7faf43cd8660",
+      "counts": {
+        "chunks": 99697,
+        "documents": 28482
+      }
+    }
+  },
+  "headline": {
+    "quality_metrics_identical": true,
+    "quality_gate_passed": true,
+    "reranker_devices": {
+      "cpu": {
+        "cpu": 259
+      },
+      "mps": {
+        "mps": 259
+      }
+    },
+    "latency_ms": {
+      "cpu": {
+        "p50": 2040.6984590081265,
+        "p95": 2571.280874995864,
+        "count": 259,
+        "percentile_method": "nearest_rank"
+      },
+      "mps": {
+        "p50": 1070.0693329999922,
+        "p95": 1472.3300420009764,
+        "count": 259,
+        "percentile_method": "nearest_rank"
+      }
+    },
+    "p50_relative_change": -0.4756357421271856,
+    "p95_relative_change": -0.42739431684866214
+  },
+  "arms": {
+    "cpu": {
+      "summary": {
+        "schema": "pipeline_retrieval_summary_v1",
+        "protocol": "techqa_dev_holdout_retrieval_v1",
+        "cohort_id": "d72d35a8cb55bcabfabcb7d499e5596612adf1dd37b31e24204aef695e542717",
+        "dataset": {
+          "split_sha256": "9b3c6d289f9570e6d7230dec90b15c769b0fc56ceb609bb2c3f44dc73a9f977a",
+          "input_sha256": {
+            "dev_Q_A.json": "df62a05619b07b386159bcbaaf3e0e50be93eaf983aea8a5f8ed1513a3c2ec6f",
+            "training_dev_technotes.json": "69261b5f4436d70379fd7172a8d97062c93f5d433c386d196937d198c66bf75a"
+          },
+          "question_ids_sha256": "1811efedaafe10ff3ce250a32c8bce5672d12e6085c1d099d241d1ef5a563354",
+          "question_count": 259,
+          "annotated_answer_cases": 113,
+          "without_annotated_answer": 146
+        },
+        "index": {
+          "build": "5b693da94a904d8dfa0858ee8961be1cdf39e26799261663ef9750e77e5a1dc2",
+          "collection": "techqa_html_v1_gemma2",
+          "source_sha256": "2e1f76fd28d8295cc7a5abb2d6d79de79b0247a5fad0174ff6cf7faf43cd8660",
+          "counts": {
+            "chunks": 99697,
+            "documents": 28482
+          }
+        },
+        "evaluated": 259,
+        "expected": 259,
+        "annotated_answer_cases": 113,
+        "without_annotated_answer": 146,
+        "metrics": {
+          "dense_article_recall_at_10": {
+            "numerator": 95,
+            "denominator": 113,
+            "value": 0.8407079646017699
+          },
+          "dense_mrr": {
+            "numerator": 75.54626171129709,
+            "denominator": 113,
+            "value": 0.6685509885955495
+          },
+          "fused_article_recall_at_10": {
+            "numerator": 97,
+            "denominator": 113,
+            "value": 0.8584070796460177
+          },
+          "fused_mrr": {
+            "numerator": 73.31590772381213,
+            "denominator": 113,
+            "value": 0.6488133426886029
+          },
+          "fused_ndcg_at_10": {
+            "numerator": 78.73269872718109,
+            "denominator": 113,
+            "value": 0.6967495462582397
+          },
+          "selected_gold_document_rate": {
+            "numerator": 92,
+            "denominator": 113,
+            "value": 0.8141592920353983
+          },
+          "reference_word_run_at_least_90_pct_rate": {
+            "numerator": 85,
+            "denominator": 113,
+            "value": 0.7522123893805309
+          }
+        },
+        "latency_ms": {
+          "p50": 2040.6984590081265,
+          "p95": 2571.280874995864,
+          "count": 259,
+          "percentile_method": "nearest_rank"
+        },
+        "latency_protocol": {
+          "warmup_queries": 1,
+          "percentile_method": "nearest_rank",
+          "cache_scope": "run-dedicated SQLite cache; fresh runs start empty"
+        },
+        "cache": {
+          "query_hits": 0,
+          "pair_hits": 0
+        },
+        "reranker_devices": {
+          "cpu": 259
+        },
+        "limitations": [
+          "The annotated-answer denominator is 113 development cases with original-body spans; the 146 unannotated cases cannot contribute to recall.",
+          "Dense and fused ranks are article ranks after deduplicating chunk hits; selected_gold_document is inclusion in the final packed context.",
+          "The reference word-run rate is a deterministic text-overlap proxy, not semantic answer correctness.",
+          "This runner evaluates retrieval only. Generation, citation support, RAGAS, and human review need separate runs.",
+          "A single balanced sample is not an estimate of population performance or statistical significance."
+        ]
+      },
+      "provenance": {
+        "run_identity": "ceaae44c53fc2f442fe748272e351d2d14b8a5fc9fc8f40b64580a540a5623b5",
+        "protocol": "techqa_dev_holdout_retrieval_v1",
+        "created_at": "2026-12-30T07:24:01.949223+00:00",
+        "git": {
+          "commit": "c8d1284212fb6fedf5244400ae01da3ebd9adac8",
+          "branch": "codex/pipeline-evaluation-lifecycle",
+          "dirty": false
+        },
+        "identity": {
+          "protocol": "techqa_dev_holdout_retrieval_v1",
+          "warmup_queries": 1,
+          "code_sha256": {
+            "rag_app/retriever.py": "627f40c5c27d1a768a75d298be32b4caca92bccb089a7c16db756736c1a4ff2b",
+            "rag_app/indexes.py": "06c9c2e71a0fc12adbce5ae45982d3a2952efba00d3e0a9ab4ab89f24d2f4239",
+            "rag_app/storage.py": "7220891a37d005ad734440a56bea69c1161ffab807e194b4aca69363fdaedb1a",
+            "scripts/context_selection.py": "a5afa926cbd13cd84695f693f19ea56b6c99dc9f822999ded5370111b7396d1f",
+            "scripts/eval_embeddings.py": "bcb731c75c23df36fd44710449444a2adbf7a7f812409316950bdd717a170362",
+            "scripts/eval_ragas.py": "668de78f9043e7d7d2c91e07dc4523aad7d2ffa3715a4c342ab2f4aa186177f8",
+            "scripts/eval_pipeline.py": "6ff1d8c41cbd6b1de56d3961f18d9725cd59373957797a13c4783bd6380a345c",
+            "scripts/audit_techqa.py": "513bb27082244816ed9dc86e44a4eabfd183751716b140f7b0404abdce806309",
+            "models-embeddings.json": "70a89a7824d14b5d5a3fd330c720a054bbdf050e17f41952b3c04f07da748e53",
+            "data/retrieval_runs/gemma2_structured_512_html_v1/config.json": "45225902a4f043e1a301ba384ba5c2347aaf8ef53b3cb5f2ffdce76fb5fbf8e6",
+            "data/tokenizers/bge_wordpiece/source.json": "644614d076d4ddf1eb44637ef27cfec727ee78a40d9feae273887391c13d7c41"
+          },
+          "software_versions": {
+            "torch": "2.15.0",
+            "transformers": "5.22.1",
+            "tokenizers": "0.23.2",
+            "sentence-transformers": "6.2.0",
+            "qdrant-client": "1.16.2",
+            "numpy": "2.5.4"
+          },
+          "python": "3.13.14",
+          "dataset": {
+            "split_sha256": "9b3c6d289f9570e6d7230dec90b15c769b0fc56ceb609bb2c3f44dc73a9f977a",
+            "input_sha256": {
+              "dev_Q_A.json": "df62a05619b07b386159bcbaaf3e0e50be93eaf983aea8a5f8ed1513a3c2ec6f",
+              "training_dev_technotes.json": "69261b5f4436d70379fd7172a8d97062c93f5d433c386d196937d198c66bf75a"
+            },
+            "question_ids_sha256": "1811efedaafe10ff3ce250a32c8bce5672d12e6085c1d099d241d1ef5a563354",
+            "question_count": 259,
+            "annotated_answer_cases": 113,
+            "without_annotated_answer": 146
+          },
+          "index": {
+            "build_id": "5b693da94a904d8dfa0858ee8961be1cdf39e26799261663ef9750e77e5a1dc2",
+            "collection": "techqa_html_v1_gemma2",
+            "source_sha256": "2e1f76fd28d8295cc7a5abb2d6d79de79b0247a5fad0174ff6cf7faf43cd8660",
+            "counts": {
+              "chunks": 99697,
+              "documents": 28482
+            },
+            "parent": null,
+            "corpus_version": "html_v1",
+            "encoder": {
+              "chunker_sha256": "32e317fa4ac8123add00f30c0d5191f9328ef2571c5a175fd8d0657418d52496",
+              "models_sha256": "70a89a7824d14b5d5a3fd330c720a054bbdf050e17f41952b3c04f07da748e53",
+              "parser_sha256": "984538a5787aec97c9803fc7a6f5456e0b20b2262a012229c1adcde78fc177a1",
+              "tokenizer_sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+            }
+          },
+          "retrieval_settings": {
+            "reranker_device": "cpu",
+            "reranker_batch_size": 8,
+            "reranker_sort_by_length": true
+          },
+          "reranker_policy": {
+            "model": "BAAI/bge-reranker-base",
+            "revision": "2cfc18c9415c912f9d8155881c133215df768a70",
+            "assets": {
+              "config.json": "289adf7ada1eb6b4afa7589a48a032d45a076cf2e46dcdb3b4cabc33be14f708",
+              "model.safetensors": "ced967c45fd1902eb92716c9ceeca7c95a936770ea9db611f5a841b926e33fbd",
+              "special_tokens_map.json": "d5469a60db23249c7f8945013d78df30b44b6bf686c6bb4740f4223f77b1b535",
+              "tokenizer.json": "9eb652ac4e40cc093272bbbe0f55d521cf67570060227109b5cdc20945a4489e",
+              "tokenizer_config.json": "a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b"
+            },
+            "device": "cpu",
+            "dtype": "float32",
+            "max_length": 512,
+            "truncation": "longest_first",
+            "batch_size": 8,
+            "length_sorted": true,
+            "software": {
+              "torch": "2.15.0",
+              "transformers": "5.22.1",
+              "tokenizers": "0.23.2"
+            }
+          }
+        },
+        "warmup_queries": 1,
+        "latency_protocol": {
+          "warmup_queries": 1,
+          "percentile_method": "nearest_rank",
+          "cache_scope": "run-dedicated SQLite cache; fresh runs start empty"
+        },
+        "index_lifecycle": {
+          "active": {
+            "build_id": "5b693da94a904d8dfa0858ee8961be1cdf39e26799261663ef9750e77e5a1dc2",
+            "collection": "techqa_html_v1_gemma2",
+            "source_sha256": "2e1f76fd28d8295cc7a5abb2d6d79de79b0247a5fad0174ff6cf7faf43cd8660",
+            "counts": {
+              "chunks": 99697,
+              "documents": 28482
+            },
+            "parent": null,
+            "corpus_version": "html_v1"
+          },
+          "evaluated": {
+            "build_id": "5b693da94a904d8dfa0858ee8961be1cdf39e26799261663ef9750e77e5a1dc2",
+            "collection": "techqa_html_v1_gemma2",
+            "source_sha256": "2e1f76fd28d8295cc7a5abb2d6d79de79b0247a5fad0174ff6cf7faf43cd8660",
+            "counts": {
+              "chunks": 99697,
+              "documents": 28482
+            },
+            "parent": null,
+            "corpus_version": "html_v1"
+          },
+          "promotion": {
+            "state": "active",
+            "eligible": true,
+            "requires_activation": false,
+            "reason": "Evaluated build is already active."
+          },
+          "rollback_to": null,
+          "completion": {
+            "active": {
+              "build_id": "5b693da94a904d8dfa0858ee8961be1cdf39e26799261663ef9750e77e5a1dc2",
+              "collection": "techqa_html_v1_gemma2",
+              "source_sha256": "2e1f76fd28d8295cc7a5abb2d6d79de79b0247a5fad0174ff6cf7faf43cd8660",
+              "counts": {
+                "chunks": 99697,
+                "documents": 28482
+              },
+              "parent": null,
+              "corpus_version": "html_v1"
+            },
+            "promotion": {
+              "state": "active",
+              "eligible": true,
+              "requires_activation": false,
+              "reason": "Evaluated build is already active."
+            }
+          }
+        },
+        "limitations": [
+          "Hashes and versions identify the evaluation inputs; they do not prove the inputs are trustworthy.",
+          "The manifest excludes API keys and case text. Keep output directories local unless reviewed."
+        ]
+      }
+    },
+    "mps": {
+      "summary": {
+        "schema": "pipeline_retrieval_summary_v1",
+        "protocol": "techqa_dev_holdout_retrieval_v1",
+        "cohort_id": "d72d35a8cb55bcabfabcb7d499e5596612adf1dd37b31e24204aef695e542717",
+        "dataset": {
+          "split_sha256": "9b3c6d289f9570e6d7230dec90b15c769b0fc56ceb609bb2c3f44dc73a9f977a",
+          "input_sha256": {
+            "dev_Q_A.json": "df62a05619b07b386159bcbaaf3e0e50be93eaf983aea8a5f8ed1513a3c2ec6f",
+            "training_dev_technotes.json": "69261b5f4436d70379fd7172a8d97062c93f5d433c386d196937d198c66bf75a"
+          },
+          "question_ids_sha256": "1811efedaafe10ff3ce250a32c8bce5672d12e6085c1d099d241d1ef5a563354",
+          "question_count": 259,
+          "annotated_answer_cases": 113,
+          "without_annotated_answer": 146
+        },
+        "index": {
+          "build": "5b693da94a904d8dfa0858ee8961be1cdf39e26799261663ef9750e77e5a1dc2",
+          "collection": "techqa_html_v1_gemma2",
+          "source_sha256": "2e1f76fd28d8295cc7a5abb2d6d79de79b0247a5fad0174ff6cf7faf43cd8660",
+          "counts": {
+            "chunks": 99697,
+            "documents": 28482
+          }
+        },
+        "evaluated": 259,
+        "expected": 259,
+        "annotated_answer_cases": 113,
+        "without_annotated_answer": 146,
+        "metrics": {
+          "dense_article_recall_at_10": {
+            "numerator": 95,
+            "denominator": 113,
+            "value": 0.8407079646017699
+          },
+          "dense_mrr": {
+            "numerator": 75.54626171129709,
+            "denominator": 113,
+            "value": 0.6685509885955495
+          },
+          "fused_article_recall_at_10": {
+            "numerator": 97,
+            "denominator": 113,
+            "value": 0.8584070796460177
+          },
+          "fused_mrr": {
+            "numerator": 73.31590772381213,
+            "denominator": 113,
+            "value": 0.6488133426886029
+          },
+          "fused_ndcg_at_10": {
+            "numerator": 78.73269872718109,
+            "denominator": 113,
+            "value": 0.6967495462582397
+          },
+          "selected_gold_document_rate": {
+            "numerator": 92,
+            "denominator": 113,
+            "value": 0.8141592920353983
+          },
+          "reference_word_run_at_least_90_pct_rate": {
+            "numerator": 85,
+            "denominator": 113,
+            "value": 0.7522123893805309
+          }
+        },
+        "latency_ms": {
+          "p50": 1070.0693329999922,
+          "p95": 1472.3300420009764,
+          "count": 259,
+          "percentile_method": "nearest_rank"
+        },
+        "latency_protocol": {
+          "warmup_queries": 1,
+          "percentile_method": "nearest_rank",
+          "cache_scope": "run-dedicated SQLite cache; fresh runs start empty"
+        },
+        "cache": {
+          "query_hits": 0,
+          "pair_hits": 0
+        },
+        "reranker_devices": {
+          "mps": 259
+        },
+        "limitations": [
+          "The annotated-answer denominator is 113 development cases with original-body spans; the 146 unannotated cases cannot contribute to recall.",
+          "Dense and fused ranks are article ranks after deduplicating chunk hits; selected_gold_document is inclusion in the final packed context.",
+          "The reference word-run rate is a deterministic text-overlap proxy, not semantic answer correctness.",
+          "This runner evaluates retrieval only. Generation, citation support, RAGAS, and human review need separate runs.",
+          "A single balanced sample is not an estimate of population performance or statistical significance."
+        ]
+      },
+      "provenance": {
+        "run_identity": "106cecbc8418b4e386530e75ba716033640a7f9a218b6321c815049495e6274e",
+        "protocol": "techqa_dev_holdout_retrieval_v1",
+        "created_at": "2026-12-30T07:18:54.241329+00:00",
+        "git": {
+          "commit": "c8d1284212fb6fedf5244400ae01da3ebd9adac8",
+          "branch": "codex/pipeline-evaluation-lifecycle",
+          "dirty": false
+        },
+        "identity": {
+          "protocol": "techqa_dev_holdout_retrieval_v1",
+          "warmup_queries": 1,
+          "code_sha256": {
+            "rag_app/retriever.py": "627f40c5c27d1a768a75d298be32b4caca92bccb089a7c16db756736c1a4ff2b",
+            "rag_app/indexes.py": "06c9c2e71a0fc12adbce5ae45982d3a2952efba00d3e0a9ab4ab89f24d2f4239",
+            "rag_app/storage.py": "7220891a37d005ad734440a56bea69c1161ffab807e194b4aca69363fdaedb1a",
+            "scripts/context_selection.py": "a5afa926cbd13cd84695f693f19ea56b6c99dc9f822999ded5370111b7396d1f",
+            "scripts/eval_embeddings.py": "bcb731c75c23df36fd44710449444a2adbf7a7f812409316950bdd717a170362",
+            "scripts/eval_ragas.py": "668de78f9043e7d7d2c91e07dc4523aad7d2ffa3715a4c342ab2f4aa186177f8",
+            "scripts/eval_pipeline.py": "6ff1d8c41cbd6b1de56d3961f18d9725cd59373957797a13c4783bd6380a345c",
+            "scripts/audit_techqa.py": "513bb27082244816ed9dc86e44a4eabfd183751716b140f7b0404abdce806309",
+            "models-embeddings.json": "70a89a7824d14b5d5a3fd330c720a054bbdf050e17f41952b3c04f07da748e53",
+            "data/retrieval_runs/gemma2_structured_512_html_v1/config.json": "45225902a4f043e1a301ba384ba5c2347aaf8ef53b3cb5f2ffdce76fb5fbf8e6",
+            "data/tokenizers/bge_wordpiece/source.json": "644614d076d4ddf1eb44637ef27cfec727ee78a40d9feae273887391c13d7c41"
+          },
+          "software_versions": {
+            "torch": "2.15.0",
+            "transformers": "5.22.1",
+            "tokenizers": "0.23.2",
+            "sentence-transformers": "6.2.0",
+            "qdrant-client": "1.16.2",
+            "numpy": "2.5.4"
+          },
+          "python": "3.13.14",
+          "dataset": {
+            "split_sha256": "9b3c6d289f9570e6d7230dec90b15c769b0fc56ceb609bb2c3f44dc73a9f977a",
+            "input_sha256": {
+              "dev_Q_A.json": "df62a05619b07b386159bcbaaf3e0e50be93eaf983aea8a5f8ed1513a3c2ec6f",
+              "training_dev_technotes.json": "69261b5f4436d70379fd7172a8d97062c93f5d433c386d196937d198c66bf75a"
+            },
+            "question_ids_sha256": "1811efedaafe10ff3ce250a32c8bce5672d12e6085c1d099d241d1ef5a563354",
+            "question_count": 259,
+            "annotated_answer_cases": 113,
+            "without_annotated_answer": 146
+          },
+          "index": {
+            "build_id": "5b693da94a904d8dfa0858ee8961be1cdf39e26799261663ef9750e77e5a1dc2",
+            "collection": "techqa_html_v1_gemma2",
+            "source_sha256": "2e1f76fd28d8295cc7a5abb2d6d79de79b0247a5fad0174ff6cf7faf43cd8660",
+            "counts": {
+              "chunks": 99697,
+              "documents": 28482
+            },
+            "parent": null,
+            "corpus_version": "html_v1",
+            "encoder": {
+              "chunker_sha256": "32e317fa4ac8123add00f30c0d5191f9328ef2571c5a175fd8d0657418d52496",
+              "models_sha256": "70a89a7824d14b5d5a3fd330c720a054bbdf050e17f41952b3c04f07da748e53",
+              "parser_sha256": "984538a5787aec97c9803fc7a6f5456e0b20b2262a012229c1adcde78fc177a1",
+              "tokenizer_sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+            }
+          },
+          "retrieval_settings": {
+            "reranker_device": "auto",
+            "reranker_batch_size": 8,
+            "reranker_sort_by_length": true
+          },
+          "reranker_policy": {
+            "model": "BAAI/bge-reranker-base",
+            "revision": "2cfc18c9415c912f9d8155881c133215df768a70",
+            "assets": {
+              "config.json": "289adf7ada1eb6b4afa7589a48a032d45a076cf2e46dcdb3b4cabc33be14f708",
+              "model.safetensors": "ced967c45fd1902eb92716c9ceeca7c95a936770ea9db611f5a841b926e33fbd",
+              "special_tokens_map.json": "d5469a60db23249c7f8945013d78df30b44b6bf686c6bb4740f4223f77b1b535",
+              "tokenizer.json": "9eb652ac4e40cc093272bbbe0f55d521cf67570060227109b5cdc20945a4489e",
+              "tokenizer_config.json": "a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b"
+            },
+            "device": "mps",
+            "dtype": "float32",
+            "max_length": 512,
+            "truncation": "longest_first",
+            "batch_size": 8,
+            "length_sorted": true,
+            "software": {
+              "torch": "2.15.0",
+              "transformers": "5.22.1",
+              "tokenizers": "0.23.2"
+            }
+          }
+        },
+        "warmup_queries": 1,
+        "latency_protocol": {
+          "warmup_queries": 1,
+          "percentile_method": "nearest_rank",
+          "cache_scope": "run-dedicated SQLite cache; fresh runs start empty"
+        },
+        "index_lifecycle": {
+          "active": {
+            "build_id": "5b693da94a904d8dfa0858ee8961be1cdf39e26799261663ef9750e77e5a1dc2",
+            "collection": "techqa_html_v1_gemma2",
+            "source_sha256": "2e1f76fd28d8295cc7a5abb2d6d79de79b0247a5fad0174ff6cf7faf43cd8660",
+            "counts": {
+              "chunks": 99697,
+              "documents": 28482
+            },
+            "parent": null,
+            "corpus_version": "html_v1"
+          },
+          "evaluated": {
+            "build_id": "5b693da94a904d8dfa0858ee8961be1cdf39e26799261663ef9750e77e5a1dc2",
+            "collection": "techqa_html_v1_gemma2",
+            "source_sha256": "2e1f76fd28d8295cc7a5abb2d6d79de79b0247a5fad0174ff6cf7faf43cd8660",
+            "counts": {
+              "chunks": 99697,
+              "documents": 28482
+            },
+            "parent": null,
+            "corpus_version": "html_v1"
+          },
+          "promotion": {
+            "state": "active",
+            "eligible": true,
+            "requires_activation": false,
+            "reason": "Evaluated build is already active."
+          },
+          "rollback_to": null,
+          "completion": {
+            "active": {
+              "build_id": "5b693da94a904d8dfa0858ee8961be1cdf39e26799261663ef9750e77e5a1dc2",
+              "collection": "techqa_html_v1_gemma2",
+              "source_sha256": "2e1f76fd28d8295cc7a5abb2d6d79de79b0247a5fad0174ff6cf7faf43cd8660",
+              "counts": {
+                "chunks": 99697,
+                "documents": 28482
+              },
+              "parent": null,
+              "corpus_version": "html_v1"
+            },
+            "promotion": {
+              "state": "active",
+              "eligible": true,
+              "requires_activation": false,
+              "reason": "Evaluated build is already active."
+            }
+          }
+        },
+        "limitations": [
+          "Hashes and versions identify the evaluation inputs; they do not prove the inputs are trustworthy.",
+          "The manifest excludes API keys and case text. Keep output directories local unless reviewed."
+        ]
+      }
+    }
+  },
+  "gate": {
+    "schema": "pipeline_retrieval_gate_v1",
+    "protocol": "techqa_dev_holdout_retrieval_v1",
+    "comparable": true,
+    "passed": true,
+    "baseline_cohort_id": "d72d35a8cb55bcabfabcb7d499e5596612adf1dd37b31e24204aef695e542717",
+    "candidate_cohort_id": "d72d35a8cb55bcabfabcb7d499e5596612adf1dd37b31e24204aef695e542717",
+    "thresholds": {
+      "fused_article_recall_at_10_drop": 0.0,
+      "fused_mrr_drop": 0.0,
+      "fused_ndcg_at_10_drop": 0.0,
+      "selected_gold_document_rate_drop": 0.0,
+      "reference_word_run_at_least_90_pct_rate_drop": 0.0,
+      "max_p95_latency_regression_pct": null
+    },
+    "comparisons": {
+      "fused_article_recall_at_10": {
+        "baseline": 0.8584070796460177,
+        "candidate": 0.8584070796460177,
+        "delta": 0.0,
+        "drop": 0.0,
+        "threshold": 0.0
+      },
+      "fused_mrr": {
+        "baseline": 0.6488133426886029,
+        "candidate": 0.6488133426886029,
+        "delta": 0.0,
+        "drop": 0.0,
+        "threshold": 0.0
+      },
+      "fused_ndcg_at_10": {
+        "baseline": 0.6967495462582397,
+        "candidate": 0.6967495462582397,
+        "delta": 0.0,
+        "drop": 0.0,
+        "threshold": 0.0
+      },
+      "selected_gold_document_rate": {
+        "baseline": 0.8141592920353983,
+        "candidate": 0.8141592920353983,
+        "delta": 0.0,
+        "drop": 0.0,
+        "threshold": 0.0
+      },
+      "reference_word_run_at_least_90_pct_rate": {
+        "baseline": 0.7522123893805309,
+        "candidate": 0.7522123893805309,
+        "delta": 0.0,
+        "drop": 0.0,
+        "threshold": 0.0
+      },
+      "p95_latency": {
+        "baseline_ms": 2571.280874995864,
+        "candidate_ms": 1472.3300420009764,
+        "relative_change": -0.42739431684866214
+      }
+    },
+    "failures": [],
+    "warnings": [
+      {
+        "kind": "reranker_devices_changed",
+        "baseline": {
+          "cpu": 259
+        },
+        "candidate": {
+          "mps": 259
+        }
+      }
+    ],
+    "notices": [
+      {
+        "kind": "indexes",
+        "baseline": {
+          "build": "5b693da94a904d8dfa0858ee8961be1cdf39e26799261663ef9750e77e5a1dc2",
+          "collection": "techqa_html_v1_gemma2",
+          "source_sha256": "2e1f76fd28d8295cc7a5abb2d6d79de79b0247a5fad0174ff6cf7faf43cd8660",
+          "counts": {
+            "chunks": 99697,
+            "documents": 28482
+          }
+        },
+        "candidate": {
+          "build": "5b693da94a904d8dfa0858ee8961be1cdf39e26799261663ef9750e77e5a1dc2",
+          "collection": "techqa_html_v1_gemma2",
+          "source_sha256": "2e1f76fd28d8295cc7a5abb2d6d79de79b0247a5fad0174ff6cf7faf43cd8660",
+          "counts": {
+            "chunks": 99697,
+            "documents": 28482
+          }
+        }
+      }
+    ],
+    "interpretation": "Deterministic retrieval regression gate on one frozen held-out cohort. It does not establish answer correctness, statistical significance, or replace generation, RAGAS, and human review."
+  }
+}

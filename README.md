@@ -39,11 +39,11 @@ Audited Evidence Coverage combines 85 deterministic reference-text matches with 
 
 | Benchmark | Baseline | Updated |
 |---|---:|---:|
-| p95 retrieval latency with Apple GPU reranking on 259 held-out questions | 2.74 s | **1.66 s (39.4% lower)** |
+| Historical benchmark: p95 retrieval latency with Apple GPU reranking on 259 held-out questions | 2.74 s | **1.66 s (39.4% lower)** |
 | End-to-end latency in an exact-repeat smoke test | 42.5 s | **3.0 s** |
 | Model calls in the same smoke test | 4 | **1** |
 
-The GPU benchmark used warm models and empty per-query caches, preserved Recall@10, and changed one final evidence payload on this cohort. Serving now defaults to `RAG_RERANKER_DEVICE=auto` (Apple MPS when available, CPU fallback); the benchmark records the historical explicit CPU and GPU arms. A local validation on 5 real tuning queries after integration preserved ranking and evidence and reduced median warm rerank time from 1.64 s (CPU) to 0.87 s (MPS). The end-to-end test compared one fresh request, including provider quota waits, with its cached repeat. That historical smoke predates the pre-resolver cache fast path; current tests cover zero-model-call standalone repeats, and the artifact should be refreshed after a new measured run.
+The GPU benchmark used warm models and empty per-query caches, preserved Recall@10, and changed one final evidence payload on this cohort. Serving now defaults to `RAG_RERANKER_DEVICE=auto` (Apple MPS when available, CPU fallback); the benchmark records the historical explicit CPU and GPU arms. A fresh `scripts.eval_pipeline` gate on 2026-12-30 reran the active 28,482-document index on all 259 held-out questions with warm models, one excluded warm-up query, dedicated empty caches, and length-sorted batch 8. CPU and Apple MPS produced identical dense/fused Recall@10, MRR, nDCG@10, final-context, and reference-coverage metrics; warm retrieval latency was **2.04 s p50 / 2.57 s p95 on CPU** and **1.07 s p50 / 1.47 s p95 on MPS** (p95 42.7% lower). [Serving-path retrieval comparison](evaluations/results/pipeline_retrieval_v1.json). The end-to-end test compared one fresh request, including provider quota waits, with its cached repeat. That historical smoke predates the pre-resolver cache fast path; current tests cover zero-model-call standalone repeats, and the artifact should be refreshed after a new measured run.
 
 ## Architecture
 

@@ -143,6 +143,7 @@ Treat the implementation, tests, and saved artifacts as the source of truth over
 | `evaluations/fixtures/offline_demo.json` | Synthetic two-case fixture for the zero-call deterministic CLI; explicitly not TechQA quality evidence. |
 | `evaluations/overview.svg` | Conceptual evaluation-layer diagram (shipped/opt-in/partial); prose can lag newer results. |
 | `evaluations/results/techqa_benchmarks.json` | Current benchmark summary: owner-reported quality table, V8 held-out retrieval, V8 24-case answer sample, latency comparison, exact-repeat smoke test. |
+| `evaluations/results/pipeline_retrieval_v1.json` | 2026-12-30 real CPU-vs-MPS retrieval gate: 259 questions/113 annotated, identical quality metrics, warm p95 2.57 s CPU vs 1.47 s MPS; includes both manifests. |
 | `evaluations/results/retrieval_baseline_v1.json` | Historical 97-query offline retrieval replay (article Recall@5/@10 and reference word-run proxy). |
 | `evaluations/results/techqa_pilot_v1.json` | Three-case RAGAS pilot with explicit judge settings, cache replay count, flagged metrics, and limits. |
 | `evaluations/results/techqa_wide_v5.json` | 30-case wide training run with raw RAGAS results, partial scoring, generation errors, and review flags. |
@@ -490,7 +491,7 @@ python -m scripts.feedback_cases export --output NEW_DIRECTORY
 - **Benchmark claims have different provenance.** README's 133-question RAGAS table is owner-reported; in-repo audits are smaller, have flagged/skipped cases, and use changing judge/model configurations. Never compare raw scores across different cohorts, judge settings, or denominators without checking `cohort_id` and `judge_comparison_id`.
 - **Released-answer metrics are conditional.** RAGAS answer metrics skip withheld/clarified cases; citation-contract rate has only released answers in its denominator. Global refusal accuracy lacks independently reviewed negative cases.
 - **No repair loop now.** `rag_app/generation.py` implements one writer and one verifier. Historical v5 artifacts may mention `repair`; current runtime and browser activity labels do not.
-- **MPS reranking is wired into serving with fallback.** `RAG_RERANKER_DEVICE=auto` defaults to Apple MPS when available and falls back to CPU on MPS runtime failure; real-data validation on 5 tuning queries preserved evidence with 0.87 s MPS vs 1.64 s CPU median rerank, while the published 259-query artifact remains the historical benchmark.
+- **MPS reranking is wired into serving with fallback.** `RAG_RERANKER_DEVICE=auto` defaults to Apple MPS and falls back to CPU on MPS runtime failure; the 2026-12-30 259-query gate preserved identical quality metrics with warm p95 1.47 s MPS vs 2.57 s CPU, while the older latency artifact remains historical.
 - **Exact standalone repeats bypass resolution; dependent follow-ups do not.** `test_exact_repeat_skips_followup_resolver_for_cached_standalone_answer` and `test_dependent_followup_still_resolves_each_turn` pin this behavior. The published exact-repeat artifact predates the fast path and should be refreshed only from a new measured run.
 - **Evaluation safety.** Do not silently alter references, cohort membership, judge settings, metric definitions, or flagged scores. Preserve `scope`, `limitations`, states, denominators, and failure counts. Judge cache is keyed on settings/prompt/schema/draw; changing any of those invalidates reuse or changes comparability. `EvaluationBudget` is a standard-route token-value proxy, not billing.
 - **Privacy.** Prompts, evidence, private traces, feedback snapshots, and evaluation cases can contain private support content. Keep them local; LangSmith should use a private project; feedback/exports use restrictive permissions. Do not log raw drafts or provider responses in public metrics.
@@ -499,4 +500,4 @@ python -m scripts.feedback_cases export --output NEW_DIRECTORY
 
 ## 12. Verification record
 
-Last verified 2026-12-30: `216 passed + 3 subtests`, frontend contract/typecheck/lint/high-audit/build, and the offline synthetic eval/benchmark/dataset/review gates passed. Rerun the commands above before relying on old counts or claims.
+Last verified 2026-12-30: `216 passed + 3 subtests`, frontend contract/typecheck/lint/high-audit/build, and the offline synthetic eval/benchmark/dataset/review gates passed. A real 259-question CPU/MPS gate and an isolated real stage/rollback drill also passed; the active index was unchanged. Rerun the commands above before relying on old counts or claims.
