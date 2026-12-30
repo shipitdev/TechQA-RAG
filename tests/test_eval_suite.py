@@ -90,3 +90,62 @@ def test_reference_claim_coverage_is_independent_of_bundled_response_claims():
                                      {'statement': 'command two', 'verdict': 1}]}}]}
     assert reference_claim_coverage(metric)['score'] == 1.0
     assert reference_claim_coverage({'state': 'error', 'judge_calls': []})['score'] is None
+
+
+def review_summary(case_list, correctness='Pass', completeness='Pass', citation_support='Pass'):
+    from scripts.eval_review import summarize_review
+    rows = [{'question_id': case['question_id'], 'pipeline_status': case['status'],
+             'correctness': correctness if case['status'] == 'answered' else '',
+             'completeness': completeness if case['status'] == 'answered' else '',
+             'citation_support': citation_support if case['status'] == 'answered' else '',
+             'withholding': 'Justified' if case['status'] in {'insufficient_evidence', 'needs_clarification'} else '',
+             'notes': ''} for case in case_list]
+    return summarize_review(case_list, rows, scorecard_sha256='synthetic-scorecard')
+
+
+def test_report_includes_validated_human_review_without_text():
+    case_list = cases()
+    summary = review_summary(case_list)
+    report = build_report(case_list, human_review=summary)
+    assert report['human_review']['schema'] == 'human_review_summary_v1'
+    assert report['human_review']['scorecard_sha256'] == 'synthetic-scorecard'
+    assert report['human_review']['answer_quality']['all_three']['pass'] == 1
+    assert report['cases'][0]['human_review'] == {
+        'correctness': 'Pass', 'completeness': 'Pass', 'citation_support': 'Pass', 'withholding': None,
+    }
+    assert 'Which setting?' not in json.dumps(report)
+    assert 'Use TIP 2.1.' not in json.dumps(report)
+
+
+def test_report_rejects_invalid_human_review_cohort_membership_or_status():
+    case_list = cases()
+    summary = review_summary(case_list)
+    bad = copy.deepcopy(summary); bad['cohort_id'] = 'different'
+    with pytest.raises(ValueError, match='Human review cohort'):
+        build_report(case_list, human_review=bad)
+    bad = copy.deepcopy(summary); bad['schema'] = 'unknown'
+    with pytest.raises(ValueError, match='schema'):
+        build_report(case_list, human_review=bad)
+    bad = copy.deepcopy(summary); bad['cases'][0]['question_id'] = 'OTHER'
+    with pytest.raises(ValueError, match='membership'):
+        build_report(case_list, human_review=bad)
+    bad = copy.deepcopy(summary); bad['cases'][0]['status'] = 'insufficient_evidence'
+    with pytest.raises(ValueError, match='status differs'):
+        build_report(case_list, human_review=bad)
+    bad = copy.deepcopy(summary); bad['cases'][0]['correctness'] = None
+    with pytest.raises(ValueError, match='score fields'):
+        build_report(case_list, human_review=bad)
+
+
+def test_compare_tracks_human_review_changes_and_regressions():
+    case_list = cases()
+    baseline = build_report(case_list, human_review=review_summary(case_list))
+    candidate = build_report(case_list, human_review=review_summary(case_list, correctness='Fail'))
+    diff = compare_reports(baseline, candidate)
+    assert diff['human_review_comparable'] is True
+    assert diff['human_review_changes'] == [{
+        'question_id': 'DEMO_1', 'metric': 'human_review_correctness', 'before': 'Pass', 'after': 'Fail',
+    }]
+    assert diff['human_review_regressions'] == diff['human_review_changes']
+    unchanged = compare_reports(baseline, baseline)
+    assert unchanged['human_review_changes'] == [] and unchanged['human_review_regressions'] == []

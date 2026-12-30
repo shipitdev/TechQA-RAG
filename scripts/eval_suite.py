@@ -73,7 +73,7 @@ def reference_claim_coverage(metric):
             'reference_claims': len(reference_verdicts), 'contract': 'reference_claim_coverage_v1'}
 
 
-def build_report(cases, ragas=None):
+def build_report(cases, ragas=None, human_review=None):
     if not cases or len({c['question_id'] for c in cases}) != len(cases):
         raise ValueError('Expected nonempty unique cases')
     for c in cases:
@@ -89,6 +89,28 @@ def build_report(cases, ragas=None):
         judged = {r['question_id']: r for r in ragas['results']}
         if len(judged) != len(ragas['results']) or set(judged) != {c['question_id'] for c in cases}:
             raise ValueError('RAGAS and case membership differ')
+    identity = sorted((c['question_id'], c['user_input'], c['reference'], c['reference_provenance'])
+                      for c in cases)
+    cohort_id = fingerprint(identity)
+    review_by_case = {}
+    if human_review is not None:
+        if human_review.get('schema') != 'human_review_summary_v1':
+            raise ValueError('Unsupported human review schema')
+        if human_review.get('case_count') != len(cases) or human_review.get('cohort_id') != cohort_id:
+            raise ValueError('Human review cohort or case count differs')
+        review_rows = human_review.get('cases')
+        if not isinstance(review_rows, list):
+            raise ValueError('Human review cases are missing')
+        review_by_case = {row['question_id']: row for row in review_rows if isinstance(row, dict) and 'question_id' in row}
+        if len(review_by_case) != len(review_rows) or set(review_by_case) != {c['question_id'] for c in cases}:
+            raise ValueError('Human review case membership differs')
+        for case in cases:
+            row = review_by_case[case['question_id']]
+            if row.get('status') != case['status']:
+                raise ValueError('Human review status differs from case outcome')
+            for field in ('correctness', 'completeness', 'citation_support', 'withholding'):
+                if not isinstance(row.get(field), str):
+                    raise ValueError('Human review score fields must be strings')
     rows, citations, hits, seconds = [], [], [], []
     tokens = 0
     for c in cases:
@@ -115,14 +137,15 @@ def build_report(cases, ragas=None):
                      'selected_gold_document_hit': hit, 'selected_passage_count': len(c['sources']),
                      'citation_contract': citation, 'ragas': metrics, 'judge_integrity_flags': flags,
                      'reference_claim_coverage': reference_claim_coverage(judged.get(c['question_id'], {}).get('metrics', {}).get('answer_completeness', {}))})
+        if human_review is not None:
+            rows[-1]['human_review'] = {field: review_by_case[c['question_id']].get(field) or None
+                                        for field in ('correctness', 'completeness', 'citation_support', 'withholding')}
         gen = c.get('generation', {})
         elapsed = gen.get('seconds')
         if isinstance(elapsed, (int, float)) and math.isfinite(elapsed):
             seconds.append(elapsed)
         tokens += sum(call.get('total_tokens') or 0 for call in gen.get('provider_calls', []))
-    identity = sorted((c['question_id'], c['user_input'], c['reference'], c['reference_provenance'])
-                      for c in cases)
-    report = {'schema': CONTRACT, 'cohort_id': fingerprint(identity), 'case_count': len(cases),
+    report = {'schema': CONTRACT, 'cohort_id': cohort_id, 'case_count': len(cases),
               'outcomes': dict(Counter(c['status'] for c in cases)),
               'metrics': {'answer_coverage': sum(c['status'] == 'answered' for c in cases) / len(cases),
                           'selected_gold_document_hit_rate': sum(hits) / len(hits) if hits else None,
@@ -135,6 +158,11 @@ def build_report(cases, ragas=None):
                          'Citation validity does not establish claim support.',
                          'Version flags are heuristics for review; raw scores are never adjusted.',
                          'No style, toxicity/PII, live feedback or drift scores are computed.']}
+    if human_review is not None:
+        report['human_review'] = {key: human_review.get(key) for key in (
+            'schema', 'scorecard_sha256', 'answer_quality', 'withholding_quality',
+            'operational_errors', 'operational_error_ids', 'unreviewed_case_ids', 'limits')}
+        report['limits'].append('Human review is a reviewer judgment; unclear and unreviewed values are excluded from rates.')
     if ragas is not None:
         report['ragas_summary'] = summarize(ragas['results'])
         for name, summary in report['ragas_summary']['metrics'].items():
@@ -161,6 +189,8 @@ def compare_reports(baseline, candidate):
     semantic = bool(baseline.get('judge_comparison_id') and
                     baseline.get('judge_comparison_id') == candidate.get('judge_comparison_id'))
     changes, outcomes, regressions = [], [], []
+    human_review_changes, human_review_regressions = [], []
+    human_review_comparable = 'human_review' in baseline and 'human_review' in candidate
     for row in candidate['cases']:
         previous = old[row['question_id']]
         if previous['outcome'] != row['outcome']:
@@ -176,6 +206,17 @@ def compare_reports(baseline, candidate):
                 elif a['state'] != b['state']:
                     changes.append({'question_id': row['question_id'], 'metric': name,
                                     'before_state': a['state'], 'after_state': b['state']})
+        if human_review_comparable and isinstance(previous.get('human_review'), dict) and isinstance(row.get('human_review'), dict):
+            for field in ('correctness', 'completeness', 'citation_support', 'withholding'):
+                a = previous['human_review'].get(field)
+                b = row['human_review'].get(field)
+                if a is None or b is None or a == b:
+                    continue
+                item = {'question_id': row['question_id'], 'metric': 'human_review_' + field,
+                        'before': a, 'after': b}
+                human_review_changes.append(item)
+                if (a, b) in {('Pass', 'Fail'), ('Justified', 'Unjustified')}:
+                    human_review_regressions.append(item)
         for name, (a, b) in pairs.items():
             item = {'question_id': row['question_id'], 'metric': name, 'before': a, 'after': b, 'delta': b-a}
             changes.append(item)
@@ -183,6 +224,9 @@ def compare_reports(baseline, candidate):
                 regressions.append(item)
     return {'cohort_id': baseline['cohort_id'], 'changes': changes, 'outcome_changes': outcomes,
             'regressions': regressions, 'semantic_scores_comparable': semantic,
+            'human_review_comparable': human_review_comparable,
+            'human_review_changes': human_review_changes,
+            'human_review_regressions': human_review_regressions,
             'interpretation': 'Paired observed differences, not statistical significance or automatic release approval.'}
 
 
@@ -192,6 +236,7 @@ def main():
     report = subs.add_parser('report')
     report.add_argument('--cases', type=Path, required=True)
     report.add_argument('--ragas', type=Path)
+    report.add_argument('--reviews', type=Path)
     report.add_argument('--output', type=Path, required=True)
     compare = subs.add_parser('compare')
     compare.add_argument('--baseline', type=Path, required=True)
@@ -200,7 +245,8 @@ def main():
     args = parser.parse_args()
     if args.command == 'report':
         raw = json.loads(args.ragas.read_text()) if args.ragas else None
-        output = build_report(load_cases(args.cases), raw)
+        reviews = json.loads(args.reviews.read_text()) if args.reviews else None
+        output = build_report(load_cases(args.cases), raw, reviews)
     else:
         output = compare_reports(json.loads(args.baseline.read_text()), json.loads(args.candidate.read_text()))
     save(args.output, output)
