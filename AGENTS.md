@@ -58,6 +58,7 @@ Treat the implementation, tests, and saved artifacts as the source of truth over
 | File | Contents |
 |---|---|
 | `README.md` | User-facing overview, benchmark summary, local setup, index operations, and operating scope. |
+| `PIPELINE_RUNBOOK.md` | Pipeline operating loop: evaluate changes, future-document refresh, promotion, rollback, and failure recovery. |
 | `AGENTS.md` | This agent map; the allowlist entry in `.gitignore` is required to track it. |
 | `.env.example` | Documented server-side environment template. See section 10 for additional variables read by code. |
 | `compose.yaml` | Single local Qdrant service (`qdrant/qdrant:v1.16.3`) bound to `127.0.0.1:6333` with a named volume. |
@@ -76,7 +77,7 @@ Treat the implementation, tests, and saved artifacts as the source of truth over
 | `rag_app/generation.py` | Provider transport (`GroqREST`, `configured_provider`), strict JSON-schema conversion, retry/quota/deadline logic, `ConversationResolver`, `history_summarizer`, `AnswerGenerator` writer/verifier flow, citation checks, prompt version, schemas. |
 | `rag_app/retriever.py` | `Retriever`: local Gemma query encoding, query and reranker SQLite caches, exact Qdrant search, BGE scoring, shared RRF, evidence packing, source shaping, index identity and asset checks. |
 | `rag_app/presentation.py` | Generates and validates optional OpenUI from the approved answer using the same bounded provider transport; falls back to verified text on any failure. |
-| `rag_app/indexes.py` | `IndexManager`: source/index validation, adoption, staged add/update/delete with vector reuse, atomic activation, stale-build rejection, source helpers. |
+| `rag_app/indexes.py` | `IndexManager`: source/index validation, adoption, read-only stage plans, staged add/update/delete with vector reuse, atomic activation/rollback, stale-build and chunk-collision rejection, source helpers. |
 | `rag_app/storage.py` | `SourceStore`: SQLite `documents` and `chunks` tables, atomic prepared-artifact load, read-only mode, JSON record retrieval. |
 | `rag_app/observability.py` | `persist_run`: content-free JSONL metrics under `data/app/metrics/`, bounded rotation/retention, opt-in private trace files under `RAG_TRACE_DIR`. |
 | `rag_app/tracing.py` | Optional LangSmith spans (`trace_span`), token/cost normalization (`model_usage`), deterministic evaluation thread identity, cached client. |
@@ -94,11 +95,12 @@ Treat the implementation, tests, and saved artifacts as the source of truth over
 | `scripts/context_selection.py` | Serving evidence logic: metadata classification, `rerank_candidates` (dense + cross-encoder RRF), and `pack_evidence` with budget, per-document cap, document count cap, document leads, notes, and diagnostics. |
 | `scripts/eval_embeddings.py` | Pinned embedding/BM25/RRF retrieval benchmark, GPU-only dense evaluation, resumable vector cache, model asset verification, dense/hybrid predictions and metrics. |
 | `scripts/import_qdrant.py` | Validates prepared artifacts and vector cache, builds `data/source.sqlite3`, and upserts 99,697 chunk vectors into Qdrant while excluding 120 trailing query vectors. |
-| `scripts/manage_index.py` | CLI for `adopt`, `status`, `validate`, `stage`, `activate`, `backup`, and `restore`; prepares changed documents with the same HTML parser; builds encoder identity from model/parser/chunker/tokenizer hashes. |
+| `scripts/manage_index.py` | CLI for `adopt`, `status`, `validate`, `plan`, `stage`, `activate`, `rollback`, `backup`, and `restore`; prepares changed documents with the same HTML parser; builds encoder identity from model/parser/chunker/tokenizer hashes. |
 | `scripts/eval_ragas.py` | `collect` saved answers for a fixed training tuning cohort and `run` RAGAS metrics with request budgets, judge cache, deterministic thread metadata, and explicit metric states. |
 | `scripts/eval_budget.py` | Cross-process token-value ledger with file lock and standard-route pricing, used when `EVAL_BUDGET_FILE` is set. |
 | `scripts/eval_layers.py` | Collects supplied-evidence component cases and real API workflow cases (follow-up, same-session cache, session clear) for RAGAS. |
 | `scripts/eval_suite.py` | Deterministic `report` and `compare` CLI over saved case files/directories; citation contract, gold-document hit, outcome counts, judge flags, reference-claim coverage, paired regressions. |
+| `scripts/eval_pipeline.py` | Provider-free live retrieval evaluation on the frozen 259-question/113-annotated TechQA development holdout: Recall@10, MRR, nDCG@10, context hit, reference overlap, latency, provenance manifest, staged-build evaluation, and same-cohort regression gate. |
 | `scripts/eval_review.py` | Human-review scorecard workflow: `template` creates blank case rows; `summarize` validates scores against the case manifest and emits a text-free aggregate with explicit denominators and unreviewed counts. |
 | `scripts/check_benchmarks.py` | Offline validator for `evaluations/results/techqa_benchmarks.json`: section presence, outcome sums, citation denominators, evidence-coverage arithmetic, latency fields, and review counts. |
 | `scripts/publish_langsmith.py` | Imports saved measurements and RAGAS verdicts into a LangSmith dataset/experiment with no new model calls; supports recorded retrieval/generation/token usage child spans and feedback metrics. |
@@ -136,7 +138,7 @@ Treat the implementation, tests, and saved artifacts as the source of truth over
 |---|---|
 | `tests/test_app_*.py` | API/SSE, session/answer cache, withholding reasons, provider health; writer/verifier/citation/provider transports; retrieval, reranker batching, trace handoffs; presentation; state; storage. |
 | `tests/test_baseline.py`, `test_retrieval.py`, `test_chunking.py`, `test_context_selection.py`, `test_ingest_html.py`, `test_embeddings*.py` | Grouping/BM25/retrieval metrics, RRF/packing, chunking/HTML conversion, model inputs/encoder cache, metadata/evidence edge cases. |
-| `tests/test_eval_suite.py`, `test_eval_review.py`, `test_check_benchmarks.py`, `test_ragas_eval.py` | Deterministic reports/comparison, human scorecard validation/redaction, benchmark consistency, RAGAS states/budgets/judge cache/collectors. |
+| `tests/test_eval_suite.py`, `test_eval_review.py`, `test_eval_pipeline.py`, `test_check_benchmarks.py`, `test_ragas_eval.py` | Deterministic reports/comparison, human scorecard validation/redaction, retrieval evaluation/gates, benchmark consistency, RAGAS states/budgets/judge cache/collectors. |
 | `tests/test_index_lifecycle.py`, `test_import_qdrant.py`, `test_observability.py`, `test_feedback.py`, `test_tracing.py`, `test_langsmith_export.py`, `test_v1_acceptance.py` | Lifecycle/rollback/orphan cleanup, import path, retention, feedback/traces/export, and controlled end-to-end cache/follow-up/admission flows. |
 | `evaluations/fixtures/offline_demo.json` | Synthetic two-case fixture for the zero-call deterministic CLI; explicitly not TechQA quality evidence. |
 | `evaluations/overview.svg` | Conceptual evaluation-layer diagram (shipped/opt-in/partial); prose can lag newer results. |
@@ -295,9 +297,10 @@ The indexed snapshot is documented as **28,482 articles and 99,697 chunks**. Thi
 
 - `IndexManager` uses an exclusive file lock on `data/indexes/.lock`. Build IDs are restricted to safe characters.
 - `adopt` copies the existing source DB into a build directory, validates source/index parity, and writes manifest plus `active.json` if no active pointer exists. If validation or recording fails, the partial build directory is removed.
-- `stage` is always based on the active build. It rejects changed encoder identity, invalid IDs, update/delete conflicts, and deleting missing documents. Unchanged documents reuse existing source rows/vectors; all chunks of changed or new documents are embedded. It creates a separate `techqa_<build>` collection, copies unchanged points with the new `index_build_id`, adds new points, validates, and records an isolated build. Any failure during copy, preparation, collection creation, embedding, or validation removes the temporary collection and build directory, leaving the original untouched.
-- `activate` validates the target manifest, then allows only a build with no parent, the active build's child (`parent == active.build_id`), or the active build's parent (rollback); other stale builds are rejected. It atomically replaces `active.json`, and explicit activation recovers a lost pointer.
-- `restore` verifies both backup files against `backup.json` hashes, uploads the Qdrant snapshot into a new `techqa_restore_<id>` collection, copies the matching source DB, validates membership, and returns a `restore_id`; activation is a separate explicit step. If upload, validation, or manifest recording fails, the partial restored collection and directory are removed. `backup` creates destination-exclusive snapshot/source/checksum files and deletes the remote temporary snapshot.
+- `plan` is a read-only preflight: it validates the active build and encoder, parses/chunks changed documents, rejects collisions, and reports add/update/delete/unmodified counts and before/after chunk totals without writing source or Qdrant state.
+- `stage` is always based on the active build. It rejects changed encoder identity, invalid IDs, update/delete conflicts, deleting missing documents, and chunk-ID collisions. Unchanged documents reuse existing source rows/vectors; all chunks of changed or new documents are embedded. It creates a separate `techqa_<build>` collection, copies unchanged points with the new `index_build_id`, adds new points, validates, and records an isolated build. Any failure during copy, preparation, collection creation, embedding, or validation removes the temporary collection and build directory, leaving the original untouched.
+- `activate` validates the target manifest, then allows only a build with no parent, the active build's child (`parent == active.build_id`), or the active build's parent (rollback); other stale builds are rejected. `rollback` explicitly activates the active build's validated parent and fails when none exists. Activation atomically replaces `active.json` and recovers a lost pointer. `manifest()` rejects a directory/manifest identity mismatch unless it is an explicit `restored_as`/legacy `restore_*` alias.
+- `restore` verifies both backup files against `backup.json` hashes, uploads the Qdrant snapshot into a new `techqa_restore_<id>` collection, copies the matching source DB, validates membership, records the directory alias in the manifest, and returns a `restore_id`; activation is a separate explicit step. If upload, validation, or manifest recording fails, the partial restored collection and directory are removed. `backup` creates destination-exclusive snapshot/source/checksum files and deletes the remote temporary snapshot.
 - Validation checks source SHA-256, SQLite integrity, document/chunk counts, Qdrant 768-dimensional cosine schema, point membership/payload build and corpus versions, and all vectors finite/unit-norm.
 
 ## 7. Frontend workspace and OpenUI contract
@@ -340,15 +343,17 @@ The indexed snapshot is documented as **28,482 articles and 99,697 chunks**. Thi
 | Regression | `scripts/eval_suite.py compare`, paired saved cases | Same cohort/reference/judge identity, per-case outcome/score deltas and regressions. Observed differences are not statistical significance or automatic release approval. |
 | Observability | `rag_app/tracing.py`, `observability.py`, `feedback.py`, `publish_langsmith.py`, `feedback_cases.py` | LangSmith traces/threads, token/cache/cost usage, user feedback, reviewed feedback cohorts. Live sampled judging and drift monitoring are not implemented. |
 
-- The README's **133-question** quality table is **owner-reported** (`evaluations/results/techqa_benchmarks.json` records this). Per-case artifacts and the correctness judging method were not supplied. Do not present it as reproduced by the scripts here.
+### Pipeline retrieval evaluation (`scripts/eval_pipeline.py`)
+
+- Evaluates the live managed retrieval build (active or explicit staged `--build`) on the frozen 259-question development holdout with no provider calls. It records dataset/code/index/settings identities, per-question ranks, and a rollback target in `manifest.json`; `retrieval_summary.json` reports dense/fused Recall@10, MRR, nDCG@10, selected-gold context hit, reference word-run coverage, latency percentiles, cache, and reranker devices.
+- `gate` requires matching protocol/cohort/membership/denominators and rejects fused Recall@10, MRR, nDCG@10, context-hit, or reference-coverage drops by default; latency is warning-only unless `--max-p95-latency-regression-pct` is set. `run --resume` requires identical identity and takes an output lock. It is retrieval-only: generation, RAGAS, and human review use their separate commands. The future-document, promotion, and rollback procedure is in `PIPELINE_RUNBOOK.md`.
 - Reproducible in-repo historical results use smaller cohorts and explicit judge flags. Check each artifact's `scope`, `metrics`, `denominators`, `limitations`, `judge`, and `provenance` before comparing numbers.
 - `evaluations/overview.svg` is a conceptual layer diagram and may retain older wording such as planned/pending work; the latest saved benchmark summary lives in `evaluations/results/techqa_benchmarks.json` and the latest local research notes are outside this published checkout.
 
 ### Benchmark summary integrity (`scripts/check_benchmarks.py`)
 
-- Validates `evaluations/results/techqa_benchmarks.json` without model or network calls and is run in CI after the synthetic report step.
-- Checks required sections; owner-reported metric percentages and provenance fields; held-out annotation bounds; deterministic versus assistant-confirmed coverage arithmetic; V8 outcome totals (answered + withheld + clarified + errors == questions); citation checked/pass denominators; latency ordering/finiteness; released and withholding review denominators; retrieval-latency cohort bounds; and nonnegative exact-repeat wall times/model calls.
-- It validates internal consistency, not the truth of owner-reported metrics or human judgments. The README's 133-question figures still need their missing per-case artifacts and judging method to become independently reproducible.
+- Runs offline in CI after the synthetic report; checks required sections, provenance, held-out bounds, outcome/citation/review denominators, coverage arithmetic, and latency/exact-repeat fields.
+- It validates internal consistency, not the truth of owner-reported metrics or human judgments; missing per-case 133-question artifacts remain a reproducibility gap.
 
 ### Deterministic evaluation CLI (`scripts/eval_suite.py`)
 
@@ -394,15 +399,6 @@ python -m scripts.eval_suite compare --baseline /tmp/eval-demo.json --candidate 
 - `scripts.feedback_cases approve` requires a non-empty checked reference and review notes, then marks `review_status=approved`. `export` only exports approved records to a new, private directory (`0700`/`0600`) with `kind=reviewed_user_feedback`, `FEEDBACK_<uuidhex>` IDs, and provenance view `human_reviewed_feedback_v1`; it refuses to overwrite an existing export directory.
 - `scripts.publish_langsmith` imports saved cases/reports into a dataset/experiment with zero generation/judging calls; it preserves recorded durations/usage/errors, emits replay children and status/citation/coverage/RAGAS feedback, rejects changed question/reference, and `--ragas` only attaches saved scores.
 
-### Current recorded benchmark snapshot
-
-These are the headline records in `evaluations/results/techqa_benchmarks.json` at verification time; consult the JSON and artifact-specific limitations before citing them:
-
-- Owner-reported 133-question RAGAS comparison: context precision 72.0% -> 84.0%, answer relevancy 66.0% -> 88.5%, context recall 100% -> 100%, answer correctness 89% (per-case data/judging method absent).
-- V8 held-out retrieval: 259 overlap-filtered questions, 113 annotated; dense article Recall@10 95/113 (84.1%), reranked/RRF 97/113 (85.8%), annotated article in final context 92/113 (81.4%), audited evidence coverage 93/113 (82.3%; 85 deterministic + 8 assistant-confirmed). Separate 24-case V8 answer sample: 12 answered, 11 withheld, 1 clarified, 0 errors, 12/12 released answers passed citation format/ID checks; local assistant review had 8/12 pass all three quality checks and 8/12 withholdings justified, with human review pending.
-- Retrieval latency benchmark (259 questions, warm models, empty per-query caches): CPU p95 2.739 s -> Apple GPU p95 1.661 s (39.4% lower), same article Recall@10, 258/259 identical evidence payloads. The benchmark records historical explicit CPU/GPU arms; serving now uses `RAG_RERANKER_DEVICE=auto` with CPU fallback.
-- Exact-repeat smoke (historical artifact recorded before the pre-resolver cache fast path): fresh 42.5 s / 4 model calls -> cached 3.0 s / 1 model call; that cached call was the follow-up resolver. Current tests cover zero-model-call standalone repeats; refresh the live artifact after a new measured run.
-
 ## 9. Tests and CI
 
 ### Offline Python and frontend checks
@@ -429,7 +425,7 @@ Test conventions: fake search/writer/generator objects, in-memory Qdrant (`Qdran
 
 ### Current clean-checkout verification
 
-- The clean worktree (`.venv-test`, Python 3.13.7) passed `203 passed, 3 subtests passed`, and the frontend passed 10 contract tests, typecheck, lint, high-severity audit gate, and production build. These counts can lag changes; rerun the commands rather than trusting old counts.
+- The clean worktree (`.venv-test`, Python 3.13.7) passed `216 passed, 3 subtests passed`, and the frontend passed 10 contract tests, typecheck, lint, high-severity audit gate, and production build. These counts can lag changes; rerun the commands rather than trusting old counts.
 - The offline synthetic evaluation fixture report and self-comparison also complete with zero model calls (`answer_coverage=0.5`, one answered/one withheld in the synthetic fixture).
 
 ## 10. Configuration and common commands
@@ -472,10 +468,14 @@ python -m scripts.audit_techqa --self-check
 python -m scripts.import_qdrant --dry-run
 python -m scripts.manage_index status
 python -m scripts.manage_index adopt
+python -m scripts.manage_index plan --updates /path/to/updates.json
 python -m scripts.manage_index stage --updates /path/to/updates.json
 python -m scripts.manage_index activate BUILD_ID
+python -m scripts.manage_index rollback
 python -m scripts.manage_index backup /path/to/new-backup-directory
 python -m scripts.manage_index restore /path/to/backup-directory
+python -m scripts.eval_pipeline run --output reports/pipeline_eval/RUN
+python -m scripts.eval_pipeline gate --baseline BASE/retrieval_summary.json --candidate CANDIDATE/retrieval_summary.json --fail-on-regression
 python -m scripts.check_benchmarks
 python -m scripts.eval_ragas run --cases data/ragas/review/completed.json --metrics context_precision context_recall --limit 5 --max-requests 20
 python -m scripts.eval_layers --pipeline PIPELINE_DIR --output OUTPUT_DIR --component-ids ID1 ID2 --workflow-root ROOT_ID --followup FOLLOWUP_TEXT
@@ -499,8 +499,4 @@ python -m scripts.feedback_cases export --output NEW_DIRECTORY
 
 ## 12. Verification record
 
-Verification performed on 2026-12-30 after the improvement program:
-
-- Inspected all tracked source, config, test, and evaluation files.
-- `pytest` passed **203 tests + 3 subtests**; frontend passed **10 contract tests**, typecheck, lint, high audit gate, and build.
-- Synthetic `eval_suite report`/`compare`, benchmark validator, dataset audit self-check, and review CLI checks passed with zero model calls.
+Last verified 2026-12-30: `216 passed + 3 subtests`, frontend contract/typecheck/lint/high-audit/build, and the offline synthetic eval/benchmark/dataset/review gates passed. Rerun the commands above before relying on old counts or claims.

@@ -56,7 +56,7 @@ Question → exact answer cache → dense search → BGE reranking → reciproca
 - **Ingestion and retrieval.** The parser preserves article headings, tables, product metadata, and source coordinates where available. Exact Qdrant search and BGE reranking are fused before a bounded context is selected. Reranker batches are length-sorted by default (batch size 8, configurable) to reduce padding, and the batching policy is part of the reranker cache identity. BM25 and hybrid retrieval are available in offline benchmarks.
 - **Answering and UI.** The writer cites excerpt IDs. Python validates the citation contract, then a separate verifier checks support, applicability, and completeness. Non-answer responses carry a safe reason code that drives specific clarification and withholding messages in the workspace. Provider labels and privacy copy follow the configured Groq or TokenHarbor provider. The workspace streams progress and evidence, then renders the approved answer with optional validated OpenUI components.
 - **Caching and memory.** Query vectors and reranker scores are stored locally. Exact answers are cached with session and version context. An exact standalone repeat is served from cache before follow-up resolution, so the cached path makes zero model calls; dependent follow-ups still resolve against the current session. Users can regenerate to bypass the answer cache.
-- **Versioned index.** Document updates are staged separately and reuse unchanged vectors. Activation switches the serving index. A previous build can be reactivated for rollback.
+- **Versioned index.** Document batches can be planned, staged separately with unchanged vectors reused, evaluated before promotion, and rolled back to the recorded parent build.
 
 ## Evaluation suite
 
@@ -70,7 +70,7 @@ Question → exact answer cache → dense search → BGE reranking → reciproca
 | Regression | Paired runs on fixed cases, saved artifacts, and review of changed outcomes |
 | Observability | LangSmith traces and session threads, timing and usage, and user feedback for reviewed regression cases |
 
-The deterministic suite compares saved runs without calling a model. RAGAS scores selected cases with a request budget. Human review can assess correctness, completeness, citation support, and appropriate withholding. [Historical evaluation artifacts](evaluations/results/).
+The deterministic suite compares saved runs without calling a model. RAGAS scores selected cases with a request budget. Human review can assess correctness, completeness, citation support, and appropriate withholding. [Historical evaluation artifacts](evaluations/results/). The full evaluate → promote → roll back loop and the future-document refresh checklist are in [PIPELINE_RUNBOOK.md](PIPELINE_RUNBOOK.md).
 
 ### Run the offline evaluation
 
@@ -98,6 +98,24 @@ uv pip install --python .venv-ragas/bin/python -r requirements-ragas.txt
 ```
 
 The request cap includes retries. `--max-requests 0` reuses cached judgments. Failed, skipped, and budget-exhausted cases are tracked separately. See [the RAGAS runner](scripts/eval_ragas.py) and [the evaluation CLI](scripts/eval_suite.py) for collection and comparison options.
+
+### Evaluate retrieval changes
+
+`scripts.eval_pipeline` runs the live retrieval pipeline on the frozen 259-question development holdout (113 annotated-answer cases) using local models and Qdrant, with no provider calls. It reports dense/fused article Recall@10, MRR, nDCG@10, selected-gold-document rate, reference-coverage proxy, latency percentiles, cache and device state, and writes a run manifest with dataset, code, index, and rollback identities.
+
+```bash
+.venv-ingest/bin/python -m scripts.eval_pipeline run \
+  --output reports/pipeline_eval/baseline-YYYYMMDD
+.venv-ingest/bin/python -m scripts.eval_pipeline run \
+  --build STAGED_BUILD_ID --output reports/pipeline_eval/candidate-YYYYMMDD
+.venv-ingest/bin/python -m scripts.eval_pipeline gate \
+  --baseline reports/pipeline_eval/baseline-YYYYMMDD/retrieval_summary.json \
+  --candidate reports/pipeline_eval/candidate-YYYYMMDD/retrieval_summary.json \
+  --output reports/pipeline_eval/candidate-YYYYMMDD/gate.json \
+  --fail-on-regression
+```
+
+`--build` evaluates a staged build before activation. The gate requires matching cohort, protocol, membership, and denominators, and rejects quality drops by default. `--resume` is safe only for the same run identity. This is a deterministic retrieval regression gate, not answer-quality or statistical proof; see [the pipeline runbook](PIPELINE_RUNBOOK.md) for thresholds and the generation/RAGAS/human-review handoff.
 
 ### Close out human review
 
@@ -237,17 +255,20 @@ An update file maps document IDs to records with `title`, `text` and `metadata`.
 }
 ```
 
-Stage changes into a separate collection, then activate the returned build ID. An unchanged input reuses its existing version. Deletion can be run with `--delete` alone. Policy fingerprints prevent mixing a changed model/parser/chunker configuration with old vectors.
+Before staging, run a read-only plan to validate the active build, parse/chunk every changed document, detect chunk-ID collisions, and report exact document/chunk counts. Then stage changes into a separate collection, evaluate the staged build on the frozen retrieval cohort, and activate only after the gate passes and the run manifest marks it promotable. An unchanged input reuses its existing version. Deletion can be run with `--delete` alone. Policy fingerprints prevent mixing a changed model/parser/chunker configuration with old vectors.
 
 ```bash
+.venv-ingest/bin/python -m scripts.manage_index plan --updates /path/to/updates.json
 .venv-ingest/bin/python -m scripts.manage_index stage --updates /path/to/updates.json
 .venv-ingest/bin/python -m scripts.manage_index stage --delete document-id-to-remove
+.venv-ingest/bin/python -m scripts.eval_pipeline run --build BUILD_ID \
+  --output reports/pipeline_eval/staged-YYYYMMDD
 .venv-ingest/bin/python -m scripts.manage_index activate BUILD_ID
 .venv-ingest/bin/python -m scripts.manage_index validate
-.venv-ingest/bin/python -m scripts.manage_index activate PREVIOUS_BUILD_ID
+.venv-ingest/bin/python -m scripts.manage_index rollback   # parent of the active build
 ```
 
-Staging copies unchanged vectors to preserve an isolated, recoverable version. It embeds the changed documents only. The serving process picks up activation on its next request. Keep version directories and their Qdrant collections together. Stage each batch from the currently active version. If the activation pointer is lost, serving stops until you explicitly activate a validated build.
+Staging copies unchanged vectors to preserve an isolated, recoverable version and embeds only changed documents. The serving process picks up activation on its next request. Keep version directories and their Qdrant collections together, and stage each batch from the currently active version. `rollback` atomically activates the active build's recorded parent after full validation; explicit `activate PREVIOUS_BUILD_ID` remains available. A stale build cannot be activated. If the activation pointer is lost, serving stops until you explicitly activate a validated build. Use [the pipeline runbook](PIPELINE_RUNBOOK.md) for the full evaluate-before-promote and document-refresh procedure.
 
 ### Back up and restore
 
