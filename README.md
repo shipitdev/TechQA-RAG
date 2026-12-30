@@ -43,7 +43,7 @@ Audited Evidence Coverage combines 85 deterministic reference-text matches with 
 | End-to-end latency in an exact-repeat smoke test | 42.5 s | **3.0 s** |
 | Model calls in the same smoke test | 4 | **1** |
 
-The GPU benchmark used warm models and empty per-query caches, preserved Recall@10, and changed one final evidence payload on this cohort. The default local serving setup uses CPU reranking. The end-to-end test compared one fresh request, including provider quota waits, with its cached repeat. That historical smoke predates the pre-resolver cache fast path; current tests cover zero-model-call standalone repeats, and the artifact should be refreshed after a new measured run.
+The GPU benchmark used warm models and empty per-query caches, preserved Recall@10, and changed one final evidence payload on this cohort. Serving now defaults to `RAG_RERANKER_DEVICE=auto` (Apple MPS when available, CPU fallback); the benchmark records the historical explicit CPU and GPU arms. A local validation on 5 real tuning queries after integration preserved ranking and evidence and reduced median warm rerank time from 1.64 s (CPU) to 0.87 s (MPS). The end-to-end test compared one fresh request, including provider quota waits, with its cached repeat. That historical smoke predates the pre-resolver cache fast path; current tests cover zero-model-call standalone repeats, and the artifact should be refreshed after a new measured run.
 
 ## Architecture
 
@@ -172,7 +172,7 @@ This is a code-only checkout, not a bundled dataset or one-command model downloa
 | `data/models/hub/models--google--embeddinggemma-2/snapshots/<revision>/` | Local Gemma snapshot matching `models-embeddings.json` |
 | `data/models/hub/models--BAAI--bge-reranker-base/snapshots/2cfc18c9415c912f9d8155881c133215df768a70/` | Local BGE reranker snapshot |
 
-`RAG_RERANKER_DIR` can override the reranker location with an absolute path or a path relative to the project root. Serving validates local assets and does not silently download missing weights.
+`RAG_RERANKER_DIR` can override the reranker location with an absolute path or a path relative to the project root. `RAG_RERANKER_DEVICE` selects `auto` (default; Apple MPS when available, CPU fallback), `cpu`, or `mps`. Serving validates local assets and does not silently download missing weights.
 
 The current importer deliberately targets the audited snapshot: **28,482 articles, 99,697 document chunks and 120 trailing query vectors**. Query vectors are excluded from the Qdrant collection. Use the versioned update workflow below for subsequent document changes. Changes to the embedding or chunking policy require a separately prepared index.
 
