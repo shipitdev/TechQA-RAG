@@ -208,7 +208,7 @@ SSE event sequence on `/ask`:
 2. Format the query with the Gemma query prefix from `models-embeddings.json` (`task: question answering | query: `), check/reuse the query-vector cache, otherwise encode on CPU with local `google/embeddinggemma-2` (revision `f9972ac22e696a105c482202646979e33e4b5a1e`), normalize, and verify dimension 768, finite values, and unit norm.
 3. Search Qdrant with exact search (`SearchParams(exact=True)`) for the active collection, limit 100, payload included. The default collection is `techqa_html_v1_gemma2`; QDRANT_URL defaults to `http://127.0.0.1:6333`.
 4. For each point, require matching `corpus_version` (`html_v1`), non-empty `chunk_id`, and when a manifest is active, matching `index_build_id`. Load the chunk and document from `SourceStore` and reject payload/source document mismatches.
-5. Rerank substantive candidates only: metadata-looking chunks are excluded from the cross-encoder, and at most the first 20 substantive candidates are scored. The BGE reranker is pinned to revision `2cfc18c9415c912f9d8155881c133215df768a70`, CPU float32, max length 512, sorted into length-ordered batches (default batch size 8; `RAG_RERANKER_BATCH_SIZE`, `RAG_RERANKER_SORT_BY_LENGTH`). Scores are mapped back to original candidate order and individually cached by reranker policy (including batching settings), question, and passage.
+5. Rerank substantive candidates only: metadata-looking chunks are excluded from the cross-encoder, and at most the first 20 substantive candidates are scored. The BGE reranker is pinned to revision `2cfc18c9415c912f9d8155881c133215df768a70`, float32, max length 512, sorted into length-ordered batches (default batch size 8; `RAG_RERANKER_BATCH_SIZE`, `RAG_RERANKER_SORT_BY_LENGTH`). `RAG_RERANKER_DEVICE` defaults to `auto` (Apple MPS when available, CPU otherwise); auto mode falls back to CPU on MPS runtime failure, while explicit `mps` requires MPS. Scores are mapped back to original candidate order and individually cached by reranker policy (including device/batching settings), question, and passage; metrics include `reranker_device`.
 6. Fuse dense order and cross-encoder order with reciprocal rank fusion (`k=60`, one-based ranks, deduplicated branches). Metadata chunks are appended after fused substantive chunks. Diagnostic counts include dense, primary, metadata, and reranked candidate counts.
 7. Pack evidence with the serving packer: 4,096 BGE-token budget, at most 5 primary passages per document, at most 8 documents, metadata skipped, document leads included when eligible (opening prose <= 768 tokens), and qualifying following notes attached when they fit. Overlaps are merged transitively; see `scripts/context_selection.py` for exact behavior.
 8. Return `sources` numbered `S1`, `S2`, ... with `id`, `document_id`, `chunk_id`, `title`, `url` (from `metadata.canonicalUrl`), and excerpt `text`, plus `selected_passages`, candidate/ranked IDs, candidate-document map, packed context, tokens, and metrics (`embed_ms`, `search_ms`, `rerank_ms`, `pack_ms`, cache counts, selector hash).
@@ -216,7 +216,7 @@ SSE event sequence on `/ask`:
 Important constants and behaviors:
 
 - Required assets live under `data/models/hub/`; Gemma files are checked against pinned sizes/hashes from `models-embeddings.json`, and the reranker uses the pinned default snapshot path/revision with file hashes included in its cache policy. The reranker directory can be overridden with `RAG_RERANKER_DIR` (absolute or relative to project root).
-- The packaged serving path is CPU reranking. Apple GPU/MPS reranking is only a benchmark candidate in the saved artifacts, not wired into `rag_app/retriever.py`.
+- Reranker device selection is explicit and cache-keyed: `auto` (default) prefers Apple MPS and falls back to CPU for auto-mode runtime failures; `cpu` forces CPU; `mps` fails loudly if unavailable.
 - There are two different packers. `scripts/retrieval.py::pack_context` is the older offline 2,048-token helper used by `eval_embeddings.py`; `scripts/context_selection.py::pack_evidence` is the current serving/offline-audited packer with metadata and document-lead handling.
 - `Retriever.index_identity()` reads one Qdrant payload and requires its `index_build_id` to match the manifest/build key; with a managed manifest it also compares collection point count to manifest chunk count.
 - If `data/indexes/` contains build manifests but `active.json` is absent, `Retriever()` raises instead of serving `data/source.sqlite3`. Legacy serving is allowed only when no managed build manifests exist.
@@ -261,8 +261,7 @@ Important constants and behaviors:
 ### OpenUI presentation (`rag_app/presentation.py`)
 
 - Runs only for `answered` results when `ENABLE_GENUI` is `1` (default) and a runtime provider is configured. Injected test generators skip presentation.
-- Fetches the system prompt from `frontend` at `UI_INTERNAL_URL` (default `http://127.0.0.1:3000`) via `/api/ui-spec`; asks the same provider for `{openui}`; posts `{openui, sources}` to `/api/ui-validate`; requires non-empty cited IDs that are a subset of approved answer citations; then verifies only cited sources and the visible text against the approved answer via the generator verifier.
-- Any invalid layout, invalid citation set, unverified meaning, provider error, or dependency error returns `None` and records a safe `metrics.presentation_error`; the canonical verified answer remains the fallback. Presentation time is recorded in `metrics.presentation_ms`.
+- It fetches `/api/ui-spec` from `UI_INTERNAL_URL` (default `http://127.0.0.1:3000`), requests `{openui}`, validates via `/api/ui-validate`, requires cited IDs within approved citations, and verifies cited sources/visible text against the approved answer. Failures return `None` with safe `presentation_error` and keep the canonical fallback; time is recorded in `presentation_ms`.
 
 ## 6. Storage, ingestion, and index lifecycle
 
@@ -379,12 +378,12 @@ python -m scripts.eval_suite compare --baseline /tmp/eval-demo.json --candidate 
 - Judge cache keys include settings, prompt, response-model schema, and draw. Cached judgments make zero HTTP calls. Result states explicitly distinguish `success`, `error`, `undefined`, `skipped`, and `budget_exhausted`; skipped/error/undefined are never converted to zero scores. Context metrics can score withheld cases; answer metrics require a released answer.
 - Cohort guards: `TRAIN_` for pipeline cohorts, `FEEDBACK_` requires approved review status, non-empty reference, `human_reviewed_feedback_v1` provenance, and review notes; `CANARY_` is allowed for synthetic calibration cohorts. Run settings include judge/provider/model/temperature/output limit/timeout, package versions, RAGAS source hash, local implementation hash, and Gemma embedding policy.
 - `--max-requests 0` means cache-only; request limits include retries and stop before sending. `--limit` applies to saved question order. Reports are written after each case for resumability and include HTTP calls, cache hits/misses, request budget use, and limitations.
-- `scripts/eval_budget.py` is an additional dollar/token-value reservation ledger enabled by `EVAL_BUDGET_FILE` for TokenHarbor generation and judging. It locks a JSON file, reserves before requests, settles actual usage, treats usage-missing as `usage_missing`, and uses standard-route prices (`$0.30/M` input, `$1.20/M` output, `$0.0015/M` cached input) as a budget proxy, not actual billing. The `:free` route reports zero billing separately when provider calls are recorded.
+- `scripts/eval_budget.py` is a locked token-value reservation ledger enabled by `EVAL_BUDGET_FILE` for TokenHarbor generation/judging; it reserves, settles usage (marking missing usage), and uses standard-route prices as a proxy, not billing. `:free` calls report zero separately.
 
 ### Component and workflow collection (`scripts/eval_layers.py`)
 
-- `collect_components(pipeline, output, question_ids)` reads a pipeline manifest/cases, validates IDs, loads the original annotated article from TechQA documents, supplies exactly that article as `S1`, generates an answer with the live provider, records private trace/provider usage, and saves cases under `output/component/` with `evaluation_layer=component`.
-- `collect_workflow(pipeline, output, root_id, followup)` uses FastAPI's `TestClient` with live `Retriever`, `AnswerGenerator`, `ConversationResolver`, and provider; disables GenUI; sends root and follow-up turns in one session; saves each under `output/workflow/` plus `contracts.json` for same-session follow-up, repeat answer-cache hit, and session clearing. The follow-up case appends its root question as context text for later review.
+- `collect_components` validates pipeline IDs and supplies each annotated original article as `S1` to the live generator, saving `output/component/` cases with private traces.
+- `collect_workflow` uses `TestClient` with live retrieval/generation/resolver, disables GenUI, runs root + follow-up in one session, and saves `output/workflow/` plus `contracts.json` (cache hit, session clear); the follow-up metadata reuses root references and needs review.
 
 ### LangSmith and feedback loop
 
@@ -393,7 +392,7 @@ python -m scripts.eval_suite compare --baseline /tmp/eval-demo.json --candidate 
 - Local metrics `data/app/metrics/YYYY-MM-DD.jsonl` are content-free; each run persists status and safe metrics. Metrics rotate at 20 MB and prune to 14 files / 100 MB / 7 days. Private traces are opt-in via `RAG_TRACE_DIR` and pruned to 50 files / 128 MB / 7 days with mode `0600`.
 - Feedback POST saves a private local JSON record under `data/app/feedback/` (mode `0600`) and attempts stable-ID LangSmith sync; cloud failure leaves the local record and `langsmith_feedback_synced` absent for `scripts.feedback_cases sync`. Only completed runs retained in the session snapshot can receive feedback; after session end or expiry the API returns 404 while the local record persists.
 - `scripts.feedback_cases approve` requires a non-empty checked reference and review notes, then marks `review_status=approved`. `export` only exports approved records to a new, private directory (`0700`/`0600`) with `kind=reviewed_user_feedback`, `FEEDBACK_<uuidhex>` IDs, and provenance view `human_reviewed_feedback_v1`; it refuses to overwrite an existing export directory.
-- `scripts.publish_langsmith` imports cases/reports into a dataset and experiment without generation or judging calls. It creates missing dataset examples, rejects changed question/reference in an existing dataset, preserves recorded durations/usage/errors, emits zero-duration replay children with explicit recorded duration fields, publishes status/citation/coverage metrics, and attaches all six RAGAS metric states plus `needs_review`/scored/eligible feedback. `--ragas` attaches existing saved scores only.
+- `scripts.publish_langsmith` imports saved cases/reports into a dataset/experiment with zero generation/judging calls; it preserves recorded durations/usage/errors, emits replay children and status/citation/coverage/RAGAS feedback, rejects changed question/reference, and `--ragas` only attaches saved scores.
 
 ### Current recorded benchmark snapshot
 
@@ -401,7 +400,7 @@ These are the headline records in `evaluations/results/techqa_benchmarks.json` a
 
 - Owner-reported 133-question RAGAS comparison: context precision 72.0% -> 84.0%, answer relevancy 66.0% -> 88.5%, context recall 100% -> 100%, answer correctness 89% (per-case data/judging method absent).
 - V8 held-out retrieval: 259 overlap-filtered questions, 113 annotated; dense article Recall@10 95/113 (84.1%), reranked/RRF 97/113 (85.8%), annotated article in final context 92/113 (81.4%), audited evidence coverage 93/113 (82.3%; 85 deterministic + 8 assistant-confirmed). Separate 24-case V8 answer sample: 12 answered, 11 withheld, 1 clarified, 0 errors, 12/12 released answers passed citation format/ID checks; local assistant review had 8/12 pass all three quality checks and 8/12 withholdings justified, with human review pending.
-- Retrieval latency benchmark (259 questions, warm models, empty per-query caches): CPU p95 2.739 s -> Apple GPU p95 1.661 s (39.4% lower), same article Recall@10, 258/259 identical evidence payloads. GPU reranking is not currently wired into serving.
+- Retrieval latency benchmark (259 questions, warm models, empty per-query caches): CPU p95 2.739 s -> Apple GPU p95 1.661 s (39.4% lower), same article Recall@10, 258/259 identical evidence payloads. The benchmark records historical explicit CPU/GPU arms; serving now uses `RAG_RERANKER_DEVICE=auto` with CPU fallback.
 - Exact-repeat smoke (historical artifact recorded before the pre-resolver cache fast path): fresh 42.5 s / 4 model calls -> cached 3.0 s / 1 model call; that cached call was the follow-up resolver. Current tests cover zero-model-call standalone repeats; refresh the live artifact after a new measured run.
 
 ## 9. Tests and CI
@@ -430,7 +429,7 @@ Test conventions: fake search/writer/generator objects, in-memory Qdrant (`Qdran
 
 ### Current clean-checkout verification
 
-- The clean worktree (`.venv-test`, Python 3.13.7) passed `197 passed, 3 subtests passed`, and the frontend passed 10 contract tests, typecheck, lint, high-severity audit gate, and production build. These counts can lag changes; rerun the commands rather than trusting old counts.
+- The clean worktree (`.venv-test`, Python 3.13.7) passed `200 passed, 3 subtests passed`, and the frontend passed 10 contract tests, typecheck, lint, high-severity audit gate, and production build. These counts can lag changes; rerun the commands rather than trusting old counts.
 - The offline synthetic evaluation fixture report and self-comparison also complete with zero model calls (`answer_coverage=0.5`, one answered/one withheld in the synthetic fixture).
 
 ## 10. Configuration and common commands
@@ -447,7 +446,7 @@ Test conventions: fake search/writer/generator objects, in-memory Qdrant (`Qdran
 | `RAG_API_URL` | frontend proxy routes | Upstream API base/ask URL; default `http://127.0.0.1:8000/ask`. |
 | `UI_INTERNAL_URL` | presentation | Internal frontend URL for `/api/ui-spec` and `/api/ui-validate`; default `http://127.0.0.1:3000`. |
 | `ENABLE_GENUI` | API | `1` (default) attempts optional OpenUI; `0` skips it. |
-| `RAG_RERANKER_DIR` | retriever | Absolute or project-relative reranker path override. |
+| `RAG_RERANKER_DIR`, `RAG_RERANKER_DEVICE` | retriever | Reranker path override and device (`auto` default, `cpu`, `mps`); resolved device enters the cache key. |
 | `RAG_RERANKER_BATCH_SIZE`, `RAG_RERANKER_SORT_BY_LENGTH` | retriever | Positive batch size (default 8) and length-sorting switch (default 1/true); batching settings enter the reranker cache key. |
 | `RAG_TRACE_DIR`, `RAG_METRICS_DIR` | observability | Opt-in private trace directory and metrics directory override. |
 | `LANGSMITH_API_KEY`, `LANGSMITH_TRACING`, `LANGSMITH_PROJECT`, `LANGSMITH_EVAL_PROJECT` | tracing, feedback, eval/publish | LangSmith credentials, enablement, and project names. |
@@ -491,7 +490,7 @@ python -m scripts.feedback_cases export --output NEW_DIRECTORY
 - **Benchmark claims have different provenance.** README's 133-question RAGAS table is owner-reported; in-repo audits are smaller, have flagged/skipped cases, and use changing judge/model configurations. Never compare raw scores across different cohorts, judge settings, or denominators without checking `cohort_id` and `judge_comparison_id`.
 - **Released-answer metrics are conditional.** RAGAS answer metrics skip withheld/clarified cases; citation-contract rate has only released answers in its denominator. Global refusal accuracy lacks independently reviewed negative cases.
 - **No repair loop now.** `rag_app/generation.py` implements one writer and one verifier. Historical v5 artifacts may mention `repair`; current runtime and browser activity labels do not.
-- **GPU reranker is a candidate, not serving.** All runtime retrieval/reranker policies in `rag_app/retriever.py` are CPU; only benchmark artifacts describe Apple GPU/MPS speedups. Adding MPS requires a serving-path fallback and parity checks.
+- **MPS reranking is wired into serving with fallback.** `RAG_RERANKER_DEVICE=auto` defaults to Apple MPS when available and falls back to CPU on MPS runtime failure; real-data validation on 5 tuning queries preserved evidence with 0.87 s MPS vs 1.64 s CPU median rerank, while the published 259-query artifact remains the historical benchmark.
 - **Exact standalone repeats bypass resolution; dependent follow-ups do not.** `test_exact_repeat_skips_followup_resolver_for_cached_standalone_answer` and `test_dependent_followup_still_resolves_each_turn` pin this behavior. The published exact-repeat artifact predates the fast path and should be refreshed only from a new measured run.
 - **Evaluation safety.** Do not silently alter references, cohort membership, judge settings, metric definitions, or flagged scores. Preserve `scope`, `limitations`, states, denominators, and failure counts. Judge cache is keyed on settings/prompt/schema/draw; changing any of those invalidates reuse or changes comparability. `EvaluationBudget` is a standard-route token-value proxy, not billing.
 - **Privacy.** Prompts, evidence, private traces, feedback snapshots, and evaluation cases can contain private support content. Keep them local; LangSmith should use a private project; feedback/exports use restrictive permissions. Do not log raw drafts or provider responses in public metrics.
@@ -503,5 +502,5 @@ python -m scripts.feedback_cases export --output NEW_DIRECTORY
 Verification performed on 2026-12-30 after the improvement program:
 
 - Inspected all tracked source, config, test, and evaluation files.
-- `pytest` passed **197 tests + 3 subtests**; frontend passed **10 contract tests**, typecheck, lint, high audit gate, and build.
+- `pytest` passed **200 tests + 3 subtests**; frontend passed **10 contract tests**, typecheck, lint, high audit gate, and build.
 - Synthetic `eval_suite report`/`compare`, benchmark validator, dataset audit self-check, and review CLI checks passed with zero model calls.

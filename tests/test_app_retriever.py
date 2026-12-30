@@ -240,6 +240,10 @@ def test_length_sorted_reranker_batches_map_scores_to_original_pairs(tmp_path, m
             self.values = values
         def squeeze(self, dim):
             return self
+        def detach(self):
+            return self
+        def cpu(self):
+            return self
         def tolist(self):
             return self.values
     class Model:
@@ -259,3 +263,94 @@ def test_length_sorted_reranker_batches_map_scores_to_original_pairs(tmp_path, m
         assert retriever.ce_tokenizer.batches == [[1, 3], [0, 2], [4]]
     finally:
         retriever.close()
+
+
+def test_reranker_device_selection_and_explicit_mps_unavailable(tmp_path, monkeypatch):
+    import sys
+    fake_torch = SimpleNamespace(backends=SimpleNamespace(mps=SimpleNamespace(is_built=lambda: True, is_available=lambda: True)))
+    monkeypatch.setitem(sys.modules, 'torch', fake_torch)
+    monkeypatch.delenv('RAG_RERANKER_DEVICE', raising=False)
+    auto = _retriever(tmp_path / 'auto')
+    try:
+        assert auto.reranker_device == 'auto'
+        assert auto._resolve_reranker_device() == 'mps'
+    finally:
+        auto.close()
+    monkeypatch.setenv('RAG_RERANKER_DEVICE', 'cpu')
+    cpu = _retriever(tmp_path / 'cpu')
+    try:
+        assert cpu._resolve_reranker_device() == 'cpu'
+    finally:
+        cpu.close()
+    monkeypatch.setenv('RAG_RERANKER_DEVICE', 'mps')
+    unavailable = SimpleNamespace(backends=SimpleNamespace(mps=SimpleNamespace(is_built=lambda: True, is_available=lambda: False)))
+    monkeypatch.setitem(sys.modules, 'torch', unavailable)
+    explicit = _retriever(tmp_path / 'explicit')
+    try:
+        with pytest.raises(RuntimeError, match='MPS reranker requested'):
+            explicit._resolve_reranker_device()
+    finally:
+        explicit.close()
+    monkeypatch.setenv('RAG_RERANKER_DEVICE', 'invalid')
+    with pytest.raises(ValueError, match='RAG_RERANKER_DEVICE'):
+        _retriever(tmp_path / 'invalid')
+
+
+def test_reranker_policy_records_resolved_device(tmp_path, monkeypatch):
+    import sys
+    fake_torch = SimpleNamespace(backends=SimpleNamespace(mps=SimpleNamespace(is_built=lambda: True, is_available=lambda: True)))
+    monkeypatch.setitem(sys.modules, 'torch', fake_torch)
+    model_dir = tmp_path / 'reranker'
+    model_dir.mkdir()
+    (model_dir / 'model.safetensors').write_bytes(b'weights')
+    (model_dir / 'config.json').write_text('{}')
+    monkeypatch.setattr(retriever_module, 'RERANKER_DIR', model_dir)
+    monkeypatch.setenv('RAG_RERANKER_DEVICE', 'auto')
+    retriever = Retriever(source_store=Source(), qdrant_client=FakeQdrant(),
+                          embed_query=lambda _: [1.] + [0.] * 767,
+                          tokenizer=FakeTokenizer(), cache_path=tmp_path / 'auto.sqlite')
+    try:
+        assert retriever._reranker_policy()['device'] == 'mps'
+    finally:
+        retriever.close()
+    monkeypatch.setenv('RAG_RERANKER_DEVICE', 'cpu')
+    retriever = Retriever(source_store=Source(), qdrant_client=FakeQdrant(),
+                          embed_query=lambda _: [1.] + [0.] * 767,
+                          tokenizer=FakeTokenizer(), cache_path=tmp_path / 'cpu.sqlite')
+    try:
+        assert retriever._reranker_policy()['device'] == 'cpu'
+    finally:
+        retriever.close()
+
+
+def test_auto_mps_runtime_failure_falls_back_to_cpu(tmp_path, monkeypatch):
+    import sys
+    fake_torch = SimpleNamespace(backends=SimpleNamespace(mps=SimpleNamespace(is_built=lambda: True, is_available=lambda: True)))
+    monkeypatch.setitem(sys.modules, 'torch', fake_torch)
+    monkeypatch.setenv('RAG_RERANKER_DEVICE', 'auto')
+    retriever = Retriever(source_store=Source(), qdrant_client=FakeQdrant(),
+                          embed_query=lambda _: [1.] + [0.] * 767,
+                          tokenizer=FakeTokenizer(), cache_path=tmp_path / 'fallback.sqlite')
+    calls = []
+    def fake_score(pairs, device):
+        calls.append(device)
+        if device == 'mps':
+            raise RuntimeError('MPS failed')
+        return [1.0] * len(pairs)
+    monkeypatch.setattr(retriever, '_score_on_device', fake_score)
+    try:
+        assert retriever._score([('q', 'p')]) == [1.0]
+        assert calls == ['mps', 'cpu']
+        assert retriever._reranker_device == 'cpu'
+    finally:
+        retriever.close()
+    monkeypatch.setenv('RAG_RERANKER_DEVICE', 'mps')
+    explicit = Retriever(source_store=Source(), qdrant_client=FakeQdrant(),
+                         embed_query=lambda _: [1.] + [0.] * 767,
+                         tokenizer=FakeTokenizer(), cache_path=tmp_path / 'explicit.sqlite')
+    monkeypatch.setattr(explicit, '_score_on_device', lambda pairs, device: (_ for _ in ()).throw(RuntimeError('MPS failed')))
+    try:
+        with pytest.raises(RuntimeError, match='MPS failed'):
+            explicit._score([('q', 'p')])
+    finally:
+        explicit.close()

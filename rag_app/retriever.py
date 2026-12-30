@@ -61,6 +61,13 @@ def _env_bool(name, default):
     raise ValueError(f'{name} must be a boolean value')
 
 
+def _env_choice(name, allowed, default):
+    raw = os.getenv(name, default).strip().lower()
+    if raw not in allowed:
+        raise ValueError(f'{name} must be one of: ' + ', '.join(sorted(allowed)))
+    return raw
+
+
 def _reranker_batch_order(lengths, sort_by_length):
     order = list(range(len(lengths)))
     if sort_by_length:
@@ -74,6 +81,7 @@ class Retriever:
         self.index_root = Path(index_root or ROOT / "data/indexes")
         self.reranker_batch_size = _env_positive_int('RAG_RERANKER_BATCH_SIZE', 8)
         self.reranker_sort_by_length = _env_bool('RAG_RERANKER_SORT_BY_LENGTH', True)
+        self.reranker_device = _env_choice('RAG_RERANKER_DEVICE', {'auto', 'cpu', 'mps'}, 'auto')
         active_path = self.index_root / "active.json"
         self.index_manifest = index_manifest
         if self.index_manifest is None and source_store is None:
@@ -119,6 +127,8 @@ class Retriever:
         self.native_tokenizer = None
         self.ce_model = None
         self.ce_tokenizer = None
+        self._reranker_device = None
+        self._ce_device = None
         self._gemma_assets = None
         self._reranker_assets = None
         self._owns_source = source_store is None
@@ -244,28 +254,51 @@ class Retriever:
                 self._reranker_assets = {p.name: _sha256(p) for p in sorted(RERANKER_DIR.iterdir()) if p.is_file()}
                 if "model.safetensors" not in self._reranker_assets:
                     raise FileNotFoundError("Pinned local BGE reranker weights are missing")
+        device = "cpu" if self.score_pairs is not None else self._resolve_reranker_device()
         return {"model": "BAAI/bge-reranker-base", "revision": RERANKER_REVISION,
                 "assets": assets if self.score_pairs is not None else self._reranker_assets,
-                "device": "cpu", "dtype": "float32", "max_length": 512,
+                "device": device, "dtype": "float32", "max_length": 512,
                 "truncation": "longest_first", "batch_size": self.reranker_batch_size,
                 "length_sorted": self.reranker_sort_by_length,
                 "software": _versions(["torch", "transformers", "tokenizers"])}
 
-    def _score(self, pairs):
-        if self.score_pairs is not None:
-            return self.score_pairs(pairs)
-        if self.ce_model is None:
+    def _resolve_reranker_device(self):
+        if self._reranker_device is not None:
+            return self._reranker_device
+        requested = self.reranker_device
+        if requested == 'cpu':
+            self._reranker_device = 'cpu'
+            return 'cpu'
+        try:
             import torch
+            mps = getattr(getattr(torch, 'backends', None), 'mps', None)
+            available = bool(mps and mps.is_built() and mps.is_available())
+        except Exception:
+            available = False
+        if requested == 'mps':
+            if not available:
+                raise RuntimeError('MPS reranker requested but PyTorch MPS is unavailable')
+            self._reranker_device = 'mps'
+            return 'mps'
+        self._reranker_device = 'mps' if available else 'cpu'
+        return self._reranker_device
+
+    def _score_on_device(self, pairs, device):
+        import torch
+        if not pairs:
+            return []
+        if self.ce_model is None:
             from transformers import AutoModelForSequenceClassification, AutoTokenizer
             torch.set_num_threads(4)
             self.ce_tokenizer = AutoTokenizer.from_pretrained(str(RERANKER_DIR), local_files_only=True,
                                                                trust_remote_code=False)
             self.ce_model = AutoModelForSequenceClassification.from_pretrained(
                 str(RERANKER_DIR), local_files_only=True, trust_remote_code=False,
-                dtype=torch.float32).cpu().eval()
-        import torch
-        if not pairs:
-            return []
+                dtype=torch.float32).to(device).eval()
+            self._ce_device = device
+        elif self._ce_device is not None and self._ce_device != device:
+            self.ce_model.to(device)
+            self._ce_device = device
         order = list(range(len(pairs)))
         if self.reranker_sort_by_length and len(pairs) > 1:
             lengths = [len(ids) for ids in self.ce_tokenizer(
@@ -279,7 +312,9 @@ class Retriever:
                 batch = [pairs[index] for index in indices]
                 encoded = self.ce_tokenizer([q for q, _ in batch], [p for _, p in batch],
                     padding=True, truncation="longest_first", max_length=512, return_tensors="pt")
-                batch_scores = self.ce_model(**encoded).logits.squeeze(-1).tolist()
+                if device != 'cpu':
+                    encoded = {key: value.to(device) for key, value in encoded.items()}
+                batch_scores = self.ce_model(**encoded).logits.detach().squeeze(-1).cpu().tolist()
                 if isinstance(batch_scores, (int, float)):
                     batch_scores = [batch_scores]
                 if len(batch_scores) != len(indices):
@@ -288,9 +323,25 @@ class Retriever:
                     values[index] = float(value)
         return values
 
+    def _score(self, pairs):
+        if self.score_pairs is not None:
+            return self.score_pairs(pairs)
+        device = self._resolve_reranker_device()
+        try:
+            return self._score_on_device(pairs, device)
+        except RuntimeError:
+            if device == 'mps' and self.reranker_device == 'auto':
+                self._reranker_device = 'cpu'
+                self.ce_model = None
+                self.ce_tokenizer = None
+                self._ce_device = None
+                return self._score_on_device(pairs, 'cpu')
+            raise
+
     def _rerank_scores(self, question, chunks, docs, candidate_ids, metrics):
         substantive = [cid for cid in candidate_ids if not is_supporting_metadata(chunks[cid], docs)][:20]
         policy = self._reranker_policy()
+        metrics["reranker_device"] = policy["device"]
         result = {}
         missing = []
         for cid in substantive:
@@ -307,11 +358,14 @@ class Retriever:
             values = self._score([(question, passage) for _, _, passage in missing])
             if len(values) != len(missing):
                 raise ValueError("BGE reranker returned a different number of scores than pairs")
-            for (cid, key, _), value in zip(missing, values):
+            policy = self._reranker_policy()
+            metrics["reranker_device"] = policy["device"]
+            for (cid, _, passage), value in zip(missing, values):
                 value = float(value)
                 if not math.isfinite(value):
                     raise ValueError("BGE reranker returned a nonfinite score")
                 result[cid] = value
+                key = _fingerprint([policy, question, passage])
                 self.cache.execute("INSERT OR REPLACE INTO pair_scores VALUES (?, ?)", (key, value))
                 metrics["pair_cache_misses"] += 1
             self._prune_cache()
