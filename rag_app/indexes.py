@@ -41,6 +41,31 @@ def atomic_json(path, value):
         temp.unlink(missing_ok=True)
 
 
+def _prepared_document(docid, raw, prepare):
+    prepared, chunks = prepare(docid, raw)
+    if (
+        prepared.get("document_id") != docid
+        or not isinstance(prepared.get("text"), str)
+        or not prepared["text"].strip()
+        or not chunks
+    ):
+        raise ValueError("Prepared document is empty or has an invalid identity")
+    for chunk in chunks:
+        if (
+            chunk.get("document_id") != docid
+            or not isinstance(chunk.get("start"), int)
+            or not isinstance(chunk.get("end"), int)
+            or not 0 <= chunk["start"] < chunk["end"] <= len(prepared["text"])
+            or not chunk.get("search_text")
+        ):
+            raise ValueError("Invalid prepared chunk identity/offsets")
+    prepared["raw_source"] = raw
+    prepared["_input_sha256"] = hashlib.sha256(
+        json.dumps(raw, sort_keys=True).encode()
+    ).hexdigest()
+    return prepared, chunks
+
+
 class IndexManager:
     def __init__(self, root, client):
         self.root, self.client = Path(root).resolve(), client
@@ -65,7 +90,16 @@ class IndexManager:
         return self.root / build_id
 
     def manifest(self, build_id):
-        return json.loads((self._directory(build_id) / "manifest.json").read_text())
+        value = json.loads((self._directory(build_id) / "manifest.json").read_text())
+        # A restored build keeps its original vector identity but lives in an
+        # explicit restore_* directory; all other builds must match their directory.
+        if (
+            value.get("build_id") != build_id
+            and value.get("restored_as") != build_id
+            and not build_id.startswith("restore_")
+        ):
+            raise ValueError("Index manifest identity does not match its directory")
+        return value
 
     def source_path(self, manifest):
         path = (self.root / manifest["source"]).resolve()
@@ -196,34 +230,111 @@ class IndexManager:
             atomic_json(self.root / "active.json", value)
             return value
 
+    def rollback(self):
+        """Atomically activate the current build's recorded parent."""
+        with self.locked():
+            active = self.active()
+            target = active.get("parent")
+            if not target:
+                raise ValueError("Active build has no rollback target")
+            value = self.validate(self.manifest(target))
+            atomic_json(self.root / "active.json", value)
+            return value
+
+    def _classify_changes(self, active, updates, deleted, encoder):
+        if encoder != active["encoder"]:
+            raise ValueError("Changed encoder requires a separately rebuilt index")
+        if not isinstance(updates, dict) or any(
+            not isinstance(k, str) or not k for k in updates
+        ):
+            raise ValueError("Updates must map nonempty document IDs to documents")
+        deleted = set(deleted)
+        if deleted & updates.keys():
+            raise ValueError("Cannot update and delete the same document")
+        with SourceStore(self.source_path(active), readonly=True) as src:
+            existing = {
+                r[0]: json.loads(r[1])
+                for r in src.db.execute("SELECT document_id,data FROM documents")
+            }
+        if deleted - existing.keys():
+            raise ValueError("Cannot delete missing documents")
+        changed = {
+            k: v
+            for k, v in updates.items()
+            if existing.get(k) != v
+            and existing.get(k, {}).get("_input_sha256")
+            != hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest()
+        }
+        return existing, changed, deleted
+
+    def plan(self, updates, deleted, prepare, encoder):
+        """Report the document/chunk effect of a stage operation without mutating it."""
+        with self.locked():
+            active = self.active()
+            self.validate(active)
+            existing, changed, deleted = self._classify_changes(
+                active, updates, deleted, encoder
+            )
+            touched = set(changed) | deleted
+            removed = 0
+            owners = {}
+            with SourceStore(self.source_path(active), readonly=True) as src:
+                for chunk_id, doc_id in src.db.execute(
+                    "SELECT chunk_id, document_id FROM chunks"
+                ):
+                    owners[chunk_id] = doc_id
+                    if doc_id in touched:
+                        removed += 1
+            new = 0
+            seen = set()
+            for docid, doc in changed.items():
+                _, chunks = _prepared_document(docid, doc, prepare)
+                for chunk in chunks:
+                    chunk_id = chunk["chunk_id"]
+                    if chunk_id in seen or (
+                        chunk_id in owners and owners[chunk_id] not in touched
+                    ):
+                        raise ValueError(
+                            "Prepared chunk ID collides with an existing chunk"
+                        )
+                    seen.add(chunk_id)
+                new += len(chunks)
+            added = sorted(k for k in changed if k not in existing)
+            updated = sorted(k for k in changed if k in existing)
+            return {
+                "schema": "index_stage_plan_v1",
+                "active": {
+                    "build_id": active["build_id"],
+                    "collection": active["collection"],
+                },
+                "changes": {
+                    "added": added,
+                    "updated": updated,
+                    "unchanged": len(existing) - len(updated) - len(deleted),
+                    "deleted": sorted(deleted),
+                },
+                "documents": {
+                    "before": len(existing),
+                    "after": len(existing) - len(deleted) + len(added),
+                },
+                "chunks": {
+                    "before": active["counts"]["chunks"],
+                    "after": active["counts"]["chunks"] - removed + new,
+                    "new": new,
+                    "removed": removed,
+                    "reused": active["counts"]["chunks"] - removed,
+                },
+                "requires_stage": bool(changed or deleted),
+            }
+
     def stage(self, updates, deleted, prepare, encode, encoder):
         """Prepare only changed documents; copy unchanged vectors into an isolated build."""
         with self.locked():
             active = self.active()
             self.validate(active)
-            if encoder != active["encoder"]:
-                raise ValueError("Changed encoder requires a separately rebuilt index")
-            if not isinstance(updates, dict) or any(
-                not isinstance(k, str) or not k for k in updates
-            ):
-                raise ValueError("Updates must map nonempty document IDs to documents")
-            deleted = set(deleted)
-            if deleted & updates.keys():
-                raise ValueError("Cannot update and delete the same document")
-            with SourceStore(self.source_path(active), readonly=True) as src:
-                existing = {
-                    r[0]: json.loads(r[1])
-                    for r in src.db.execute("SELECT document_id,data FROM documents")
-                }
-            if deleted - existing.keys():
-                raise ValueError("Cannot delete missing documents")
-            changed = {
-                k: v
-                for k, v in updates.items()
-                if existing.get(k) != v
-                and existing.get(k, {}).get("_input_sha256")
-                != hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest()
-            }
+            existing, changed, deleted = self._classify_changes(
+                active, updates, deleted, encoder
+            )
             if not changed and not deleted:
                 return active
             build = uuid.uuid4().hex
@@ -240,33 +351,19 @@ class IndexManager:
                             "DELETE FROM documents WHERE document_id=?", (docid,)
                         )
                     for docid, doc in changed.items():
-                        prepared, chunks = prepare(docid, doc)
-                        if (
-                            prepared.get("document_id") != docid
-                            or not isinstance(prepared.get("text"), str)
-                            or not prepared["text"].strip()
-                            or not chunks
-                        ):
-                            raise ValueError(
-                                "Prepared document is empty or has an invalid identity"
-                            )
-                        prepared["raw_source"] = doc
-                        prepared["_input_sha256"] = hashlib.sha256(
-                            json.dumps(doc, sort_keys=True).encode()
-                        ).hexdigest()
+                        prepared, chunks = _prepared_document(docid, doc, prepare)
                         src.db.execute(
                             "INSERT INTO documents VALUES (?,?)",
                             (docid, json.dumps(prepared)),
                         )
                         for c in chunks:
-                            if (
-                                c.get("document_id") != docid
-                                or not isinstance(c.get("start"), int)
-                                or not isinstance(c.get("end"), int)
-                                or not 0 <= c["start"] < c["end"] <= len(prepared["text"])
-                                or not c.get("search_text")
-                            ):
-                                raise ValueError("Invalid prepared chunk identity/offsets")
+                            if src.db.execute(
+                                "SELECT 1 FROM chunks WHERE chunk_id=?",
+                                (c["chunk_id"],),
+                            ).fetchone():
+                                raise ValueError(
+                                    "Prepared chunk ID collides with an existing chunk"
+                                )
                             src.db.execute(
                                 "INSERT INTO chunks VALUES (?,?,?)",
                                 (c["chunk_id"], docid, json.dumps(c)),

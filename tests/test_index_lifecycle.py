@@ -1,4 +1,5 @@
 import json
+import shutil
 
 import pytest
 from qdrant_client import QdrantClient, models
@@ -308,3 +309,116 @@ def test_explicit_activation_recovers_a_lost_pointer(tmp_path):
     (manager.root / "active.json").unlink()
     manager.activate(original["build_id"])
     assert manager.active() == original
+
+
+def stage_prepare(docid, doc):
+    return {**doc, "document_id": docid}, [
+        {
+            "chunk_id": docid + ":0",
+            "document_id": docid,
+            "start": 0,
+            "end": len(doc["text"]),
+            "search_text": doc["text"],
+            "structure": "prose",
+        }
+    ]
+
+
+def stage_encode(_):
+    return [1.0] + [0.0] * 767
+
+
+def test_rollback_activates_parent_and_rejects_missing_target(tmp_path):
+    manager, original = seed(tmp_path)
+    staged = manager.stage(
+        {"a": {"text": "Updated guidance"}},
+        [],
+        stage_prepare,
+        stage_encode,
+        {"model": "pinned"},
+    )
+    manager.activate(staged["build_id"])
+    assert manager.rollback() == original
+    assert manager.active() == original
+    with pytest.raises(ValueError, match="rollback target"):
+        manager.rollback()
+
+    manager.activate(staged["build_id"])
+    shutil.rmtree(manager.root / original["build_id"])
+    with pytest.raises(FileNotFoundError):
+        manager.rollback()
+    assert manager.active() == staged
+
+
+def test_manifest_identity_must_match_its_directory(tmp_path):
+    manager, original = seed(tmp_path)
+    path = manager.root / original["build_id"] / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["build_id"] = "different"
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="manifest identity"):
+        manager.manifest(original["build_id"])
+
+
+def test_plan_reports_changes_without_side_effects_and_matches_stage(tmp_path):
+    manager, original = seed(tmp_path)
+    encoded = []
+
+    def encode(text):
+        encoded.append(text)
+        return [1.0] + [0.0] * 767
+
+    updates = {"a": {"text": "Updated guidance"}, "c": {"text": "New guidance"}}
+    plan = manager.plan(updates, ["b"], stage_prepare, {"model": "pinned"})
+    assert plan["schema"] == "index_stage_plan_v1"
+    assert plan["changes"] == {"added": ["c"], "updated": ["a"],
+                                "unchanged": 0, "deleted": ["b"]}
+    assert plan["documents"] == {"before": 2, "after": 2}
+    assert plan["chunks"] == {"before": 2, "after": 2, "new": 2,
+                                "removed": 2, "reused": 0}
+    assert plan["requires_stage"] is True
+    assert encoded == []
+    assert manager.active() == original
+    assert [c.name for c in manager.client.get_collections().collections] == ["original"]
+    assert [p.name for p in manager.root.iterdir() if p.is_dir()] == ["baseline"]
+
+    staged = manager.stage(updates, ["b"], stage_prepare, encode, {"model": "pinned"})
+    assert staged["counts"] == {"documents": 2, "chunks": 2, "embedded": 2, "reused": 0}
+    assert sorted(encoded) == ["New guidance", "Updated guidance"]
+
+
+def test_plan_of_repeated_update_is_a_free_noop(tmp_path):
+    manager, _ = seed(tmp_path)
+    staged = manager.stage(
+        {"c": {"text": "New guidance"}}, [], stage_prepare, stage_encode,
+        {"model": "pinned"})
+    manager.activate(staged["build_id"])
+
+    def fail(*_):
+        raise AssertionError("no-op plan must not prepare or embed")
+
+    plan = manager.plan({"c": {"text": "New guidance"}}, [], fail, {"model": "pinned"})
+    assert plan["requires_stage"] is False
+    assert plan["changes"] == {"added": [], "updated": [], "unchanged": 3, "deleted": []}
+    assert plan["documents"] == {"before": 3, "after": 3}
+    assert plan["chunks"] == {"before": 3, "after": 3, "new": 0,
+                                "removed": 0, "reused": 3}
+
+
+def test_plan_and_stage_reject_chunk_id_collisions_before_publishing(tmp_path):
+    manager, original = seed(tmp_path)
+
+    def colliding(docid, doc):
+        return {"document_id": docid, **doc}, [
+            {"chunk_id": "a:0", "document_id": docid, "start": 0,
+             "end": len(doc["text"]), "search_text": doc["text"]}
+        ]
+
+    with pytest.raises(ValueError, match="chunk ID collides"):
+        manager.plan({"c": {"text": "New guidance"}}, [], colliding, {"model": "pinned"})
+    with pytest.raises(ValueError, match="chunk ID collides"):
+        manager.stage({"c": {"text": "New guidance"}}, [], colliding, stage_encode,
+                      {"model": "pinned"})
+    assert manager.active() == original
+    assert [c.name for c in manager.client.get_collections().collections] == ["original"]
+    assert [p.name for p in manager.root.iterdir() if p.is_dir()] == ["baseline"]

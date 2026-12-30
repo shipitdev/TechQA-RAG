@@ -6,6 +6,7 @@
 !/.github/workflows/ci.yml
 !/.gitignore
 !/AGENTS.md
+!/PIPELINE_RUNBOOK.md
 !/README.md
 !/compose.yaml
 !/frontend/
@@ -79,8 +80,10 @@
 !/tests/test_retrieval.py
 !/scripts/eval_suite.py
 !/scripts/eval_review.py
+!/scripts/eval_pipeline.py
 !/tests/test_eval_suite.py
 !/tests/test_eval_review.py
+!/tests/test_eval_pipeline.py
 !/scripts/check_benchmarks.py
 !/tests/test_check_benchmarks.py
 !/evaluations/
@@ -157,3 +160,4 @@
 
 !/evaluations/results/layered_audit_10.json
 !/evaluations/results/techqa_benchmarks.json
+!/evaluations/results/pipeline_retrieval_v1.json

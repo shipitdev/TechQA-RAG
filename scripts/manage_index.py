@@ -155,6 +155,7 @@ def restore(manager, backup_dir):
             manifest.update(
                 collection=collection,
                 source=str((directory / "source.sqlite3").relative_to(manager.root)),
+                restored_as=directory.name,
             )
             manager.validate(manifest)
             atomic_json(directory / "manifest.json", manifest)
@@ -179,6 +180,10 @@ def main(argv=None):
     subs.add_parser("status")
     subs.add_parser("adopt")
     subs.add_parser("validate")
+    subs.add_parser("rollback")
+    plan = subs.add_parser("plan")
+    plan.add_argument("--updates", type=Path)
+    plan.add_argument("--delete", nargs="*", default=[])
     stage = subs.add_parser("stage")
     stage.add_argument("--updates", type=Path)
     stage.add_argument("--delete", nargs="*", default=[])
@@ -204,8 +209,15 @@ def main(argv=None):
         )
     elif args.command == "activate":
         result = manager.activate(args.build)
+    elif args.command == "rollback":
+        result = manager.rollback()
     elif args.command == "validate":
         result = manager.validate(manager.active())
+    elif args.command == "plan":
+        updates = json.loads(args.updates.read_text()) if args.updates else {}
+        result = manager.plan(
+            updates, args.delete, prepare_document, encoder_identity()
+        )
     elif args.command == "backup":
         result = backup(
             manager, args.destination, args.url, os.getenv("QDRANT_API_KEY")
