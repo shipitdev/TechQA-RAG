@@ -111,7 +111,7 @@ python -m scripts.eval_review summarize \
   --output data/app/reviews/summary.json
 ```
 
-Allowed answer values are `Pass`, `Fail`, and `Unclear`; withholding values are `Justified`, `Unjustified`, `Unclear`, or `Not applicable` where appropriate. Unclear and unreviewed judgments are excluded from rate denominators and reported separately. The scorecard preserves notes locally; the aggregate summary contains only case IDs, statuses, safe score fields, counts, and denominators.
+Allowed answer values are `Pass`, `Fail`, and `Unclear`; withholding values are `Justified`, `Unjustified`, `Unclear`, or `Not applicable` where appropriate. Unclear and unreviewed judgments are excluded from rate denominators and reported separately. The scorecard preserves notes locally; the aggregate summary contains only case IDs, statuses, safe score fields, counts, and denominators. Attach it to a deterministic report with `python -m scripts.eval_suite report --cases PATH --reviews SUMMARY --output REPORT`; reports validate cohort membership and paired comparisons track human-review changes and clear Pass-to-Fail / Justified-to-Unjustified regressions.
 
 ### Inspect runs in LangSmith
 

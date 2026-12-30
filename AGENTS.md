@@ -358,8 +358,8 @@ python -m scripts.eval_suite compare --baseline /tmp/eval-demo.json --candidate 
 ```
 
 - `load_cases` accepts a single JSON file with `cases`, or a directory with `manifest.json` plus one `<question_id>.json` per case; IDs are restricted to safe filename characters and manifest membership must match. It uses no model calls.
-- Report schema is `saved_case_checks_v1`. It computes `answer_coverage`, `selected_gold_document_hit_rate`, and `citation_contract_pass_rate` (the latter only over `answered` cases), records `outcomes`, per-case citation checks, RAGAS states/scores, heuristic judge version flags, reference-claim coverage derived from cached NLI verdicts, and operations usage. It intentionally redacts question/answer/reference text from the report.
-- Comparison requires identical schema, cohort fingerprint (question ID, input, reference, reference provenance), and case membership. Semantic score comparison is enabled only when both judge comparison IDs match; otherwise paired semantic deltas are omitted and `semantic_scores_comparable` is false. Flagged version-mismatch scores are excluded from comparable semantic pairs, raw scores remain unchanged.
+- Report schema is `saved_case_checks_v1`. It computes `answer_coverage`, `selected_gold_document_hit_rate`, and `citation_contract_pass_rate` (the latter only over `answered` cases), records `outcomes`, per-case citation checks, RAGAS states/scores, heuristic judge version flags, reference-claim coverage from cached NLI verdicts, and operations usage; it redacts case text. Optional `--reviews` attaches a validated `human_review_summary_v1` (cohort/count/membership/status/field checks) to the report.
+- Comparison requires identical schema, cohort fingerprint (question ID, input, reference, reference provenance), and case membership. Semantic score comparison is enabled only when both judge comparison IDs match; otherwise paired semantic deltas are omitted and `semantic_scores_comparable` is false. Flagged version-mismatch scores are excluded from comparable semantic pairs, raw scores remain unchanged. `human_review_changes`/`human_review_regressions` compare categorical review fields; clear Pass→Fail and Justified→Unjustified transitions are flagged separately from numeric regressions.
 - `judge_version_flags` is a heuristic review aid based on version-like tokens in judge claims; it is not a correctness verdict.
 
 ### Human review closeout (`scripts/eval_review.py`)
@@ -367,7 +367,7 @@ python -m scripts.eval_suite compare --baseline /tmp/eval-demo.json --candidate 
 - `template` loads a case file/directory via `eval_suite.load_cases` and writes a new CSV with columns `question_id,pipeline_status,correctness,completeness,citation_support,withholding,notes` (blank score cells). It refuses to overwrite an existing scorecard so reviewer work is preserved.
 - `summarize` accepts either `pipeline_status` or `status` as the status header, validates every score value (case-insensitive `Pass`/`Fail`/`Unclear`, `Justified`/`Unjustified`/`Unclear`, or `Not applicable`/`n/a` only where the case status makes it applicable), checks exact manifest membership, rejects duplicates/status drift, and requires no case to be silently omitted. Blank rows are reported as unreviewed rather than failing.
 - Aggregate schema is `human_review_summary_v1`: released-answer field counts with `pass_rate = pass/(pass+fail)`, all-three counts, withholding counts with `justified_rate = justified/(justified+unjustified)`, per-status withholding breakdown, operational error IDs, unreviewed case IDs, cohort fingerprint, and scorecard SHA-256. `Unclear` and unreviewed values are excluded from rate denominators and reported separately; rates are `null` when no denominator exists.
-- The summary contains case IDs, statuses, score fields, counts, and provenance only; it never copies question, answer, reference, evidence, or reviewer-note text. Keep the original CSV local and use a new output path for each review round.
+- The summary contains case IDs, statuses, score fields, counts, and provenance only; it never copies question, answer, reference, evidence, or reviewer-note text. Pass it to `eval_suite report --reviews` to attach validated human judgments to the combined report. Keep the original CSV local and use a new output path for each review round.
 
 ### RAGAS collection and scoring (`scripts/eval_ragas.py`)
 
@@ -429,7 +429,7 @@ Test conventions: fake search/writer/generator objects, in-memory Qdrant (`Qdran
 
 ### Current clean-checkout verification
 
-- The clean worktree (`.venv-test`, Python 3.13.7) passed `200 passed, 3 subtests passed`, and the frontend passed 10 contract tests, typecheck, lint, high-severity audit gate, and production build. These counts can lag changes; rerun the commands rather than trusting old counts.
+- The clean worktree (`.venv-test`, Python 3.13.7) passed `203 passed, 3 subtests passed`, and the frontend passed 10 contract tests, typecheck, lint, high-severity audit gate, and production build. These counts can lag changes; rerun the commands rather than trusting old counts.
 - The offline synthetic evaluation fixture report and self-comparison also complete with zero model calls (`answer_coverage=0.5`, one answered/one withheld in the synthetic fixture).
 
 ## 10. Configuration and common commands
@@ -502,5 +502,5 @@ python -m scripts.feedback_cases export --output NEW_DIRECTORY
 Verification performed on 2026-12-30 after the improvement program:
 
 - Inspected all tracked source, config, test, and evaluation files.
-- `pytest` passed **200 tests + 3 subtests**; frontend passed **10 contract tests**, typecheck, lint, high audit gate, and build.
+- `pytest` passed **203 tests + 3 subtests**; frontend passed **10 contract tests**, typecheck, lint, high audit gate, and build.
 - Synthetic `eval_suite report`/`compare`, benchmark validator, dataset audit self-check, and review CLI checks passed with zero model calls.
